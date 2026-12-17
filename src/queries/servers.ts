@@ -1,0 +1,91 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import * as m from '@/paraglide/messages.js'
+import { setUpstreamEnabled, testUpstream } from '@/server/fns/upstreams'
+import type { UpstreamInput, UpstreamView } from '@/server/types'
+import {
+  appKeys,
+  consentKeys,
+  message,
+  testMessage,
+  unwrap,
+  upstreamKeys,
+  upstreamQuery,
+} from './bridge'
+
+export function useRefreshServers() {
+  const client = useQueryClient()
+  return () =>
+    Promise.all(
+      [upstreamKeys.all, appKeys.all, consentKeys.all].map((queryKey) =>
+        client.invalidateQueries({ queryKey }),
+      ),
+    )
+}
+
+export function useToggle(server: UpstreamView) {
+  const client = useQueryClient()
+  const refresh = useRefreshServers()
+  const mutationKey = ['toggle']
+  function update(enabled: boolean) {
+    client.setQueryData(upstreamQuery.queryKey, (rows) =>
+      rows?.map((row) => (row.id === server.id ? { ...row, enabled } : row)),
+    )
+  }
+  return useMutation({
+    mutationKey,
+    mutationFn: async (enabled: boolean) => {
+      unwrap(await setUpstreamEnabled({ data: { id: server.id, enabled } }))
+    },
+    onMutate: async (enabled) => {
+      await client.cancelQueries({ queryKey: upstreamKeys.all })
+      update(enabled)
+      return server.enabled
+    },
+    onError: (error, _, previous) => {
+      if (previous !== undefined) {
+        update(previous)
+      }
+      toast.error(message(error))
+    },
+    onSuccess: (_, enabled) => {
+      toast.success(enabled ? m.servers_enabled() : m.servers_disabled())
+    },
+    onSettled: async () => {
+      if (client.isMutating({ mutationKey }) === 1) {
+        await refresh()
+      }
+    },
+  })
+}
+
+type TestInput = { id: string } | (Omit<UpstreamInput, 'name' | 'slug'> & { id?: string })
+export function useTestServer(input: () => TestInput, feedback: 'toast' | 'inline' = 'toast') {
+  const client = useQueryClient()
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async (savedId: string | void) => {
+      const data = savedId ? { id: savedId } : input()
+      const result = unwrap(await testUpstream({ data }))
+      if (data.id) {
+        await client.invalidateQueries({ queryKey: upstreamKeys.all })
+      }
+      return result
+    },
+    onSuccess: (result, savedId) => {
+      if (feedback === 'inline' && !savedId) {
+        return
+      }
+      if (result.ok) {
+        toast.success(testMessage(result))
+      } else {
+        toast.error(testMessage(result))
+      }
+    },
+    onError: (error, savedId) => {
+      if (feedback === 'toast' || savedId) {
+        toast.error(message(error))
+      }
+    },
+  })
+}

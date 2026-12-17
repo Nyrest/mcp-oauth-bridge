@@ -1,0 +1,445 @@
+import { readFile } from 'node:fs/promises'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
+import {
+  CallToolRequestSchema,
+  CompleteRequestSchema,
+  GetPromptRequestSchema,
+  LATEST_PROTOCOL_VERSION,
+  ListPromptsRequestSchema,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { getPlatformProxy } from 'wrangler'
+import { eq } from 'drizzle-orm'
+import { getDb } from '../db'
+import { upstream, clientSelection } from '../db/schema'
+import {
+  createUpstream,
+  deleteUpstream,
+  listUpstreams,
+  setUpstreamEnabled,
+  testUpstream,
+  updateUpstream,
+} from '../fns/upstreams'
+import { verifyMcpRequest } from '../mcp-auth'
+import type { Result } from '../types'
+import { connectionDetails, validAddress } from './credentials'
+import { handleMcp } from './handler'
+
+const bindings = vi.hoisted(() => ({ APP_SECRET: 'test-only-secret'.repeat(3) }))
+vi.mock('cloudflare:workers', () => ({ env: bindings }))
+vi.mock('../mcp-auth', () => ({ verifyMcpRequest: vi.fn() }))
+vi.mock('../middleware', () => ({ requireOwner: 'owner' }))
+vi.mock('@tanstack/react-start/server', () => ({
+  getRequest: () => new Request('https://bridge.test/dashboard'),
+}))
+// Run server functions directly with their real validators and an isolated D1.
+vi.mock('@tanstack/react-start', () => ({
+  createServerFn: () => {
+    let validate: ((value: unknown) => object | null) | undefined
+    return {
+      middleware(guards: unknown[]) {
+        expect(guards).toEqual(['owner'])
+        return this
+      },
+      validator(fn: typeof validate) {
+        validate = fn
+        return this
+      },
+      handler<T>(fn: (ctx: { data: unknown }) => Promise<Result<T>>) {
+        return (options?: { data: unknown }) => fn({ data: validate?.(options?.data) })
+      },
+    }
+  },
+}))
+
+beforeAll(async () => {
+  const proxy = await getPlatformProxy<Env>({ persist: false, remoteBindings: false })
+  const { DB } = proxy.env
+  Object.assign(bindings, { DB })
+  const sql = await readFile('migrations/0000_ambiguous_mimic.sql', 'utf-8')
+  await DB.batch(sql.split('--> statement-breakpoint').map((s) => DB.prepare(s.trim())))
+  return () => proxy.dispose()
+}, 15_000)
+
+beforeEach(async () => {
+  const db = getDb()
+  await db.batch([db.delete(upstream), db.delete(clientSelection)])
+  vi.mocked(verifyMcpRequest).mockImplementation(async (_, target) => ({
+    clientId: 'app',
+    target:
+      target.kind === 'single'
+        ? target
+        : { kind: 'unified', upstreamIds: ['aa', 'bb', 'off', 'missing'] },
+  }))
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function unwrap<T>(result: Result<T>) {
+  if (!result.ok) {
+    throw new Error(result.code)
+  }
+  return result.data
+}
+
+const address = 'https://aa.test/mcp'
+const details = { name: 'Alpha', slug: 'alpha', url: address }
+const secrets = {
+  token: 'token-secret',
+  headers: [
+    { name: 'X-Key', value: 'header-secret' },
+    { name: 'X-Drop', value: 'discard' },
+  ],
+}
+
+it('limits addresses to HTTPS or localhost HTTP', () => {
+  for (const url of [address, 'http://localhost:7777/mcp']) {
+    expect(validAddress(url)).toBe(true)
+  }
+  for (const url of [
+    'http://aa.test',
+    'http://localhost.example',
+    'ftp://localhost',
+    'https://owner:password@aa.test',
+    'invalid',
+  ]) {
+    expect(validAddress(url)).toBe(false)
+  }
+})
+
+it('stores ciphertext only, preserves masked fields, removes omitted headers, and prunes selections', async () => {
+  const created = unwrap(await createUpstream({ data: { ...details, ...secrets } }))
+  const { id } = created
+  expect(created).toMatchObject({
+    hasToken: true,
+    tokenUnreadable: false,
+    headerNames: ['X-Key', 'X-Drop'],
+    mcpUrl: 'https://bridge.test/mcp/alpha',
+    status: 'unknown',
+  })
+  expect(JSON.stringify(created)).not.toMatch(/secret|discard|Enc|v1\./)
+  expect(await createUpstream({ data: details })).toEqual({ ok: false, code: 'slug_taken' })
+  expect(await createUpstream({ data: { ...details, slug: 'api' } })).toMatchObject({
+    code: 'slug_reserved',
+  })
+  expect(await createUpstream({ data: { ...details, url: 'file:///bad' } })).toMatchObject({
+    code: 'invalid_url',
+  })
+  expect(await createUpstream({ data: { ...details, token: 'bad\r\nvalue' } })).toMatchObject({
+    code: 'invalid_input',
+  })
+  const edited = unwrap(
+    await updateUpstream({
+      data: {
+        ...details,
+        id,
+        headers: [
+          { name: 'x-key', value: null },
+          { name: 'X-New', value: 'new' },
+        ],
+      },
+    }),
+  )
+  expect(edited.headerNames).toEqual(['x-key', 'X-New'])
+  const db = getDb()
+  const [stored] = await db.select().from(upstream)
+  expect(JSON.stringify(stored)).not.toMatch(/secret|discard/)
+  expect(await connectionDetails(stored)).toEqual({
+    url: address,
+    token: secrets.token,
+    headers: { 'x-key': 'header-secret', 'X-New': 'new' },
+  })
+  expect(unwrap(await listUpstreams())).toEqual([edited])
+  await db.update(upstream).set({ tokenEnc: 'broken' })
+  expect(unwrap(await listUpstreams())[0].tokenUnreadable).toBe(true)
+  const cleared = unwrap(await updateUpstream({ data: { ...details, id, token: '', headers: [] } }))
+  expect(cleared).toMatchObject({ hasToken: false, tokenUnreadable: false, headerNames: [] })
+  expect(unwrap(await setUpstreamEnabled({ data: { id, enabled: false } })).enabled).toBe(false)
+  await db.insert(clientSelection).values([
+    { clientId: 'one', upstreamIds: [id] },
+    { clientId: 'two', upstreamIds: ['keep', id] },
+  ])
+  expect(unwrap(await deleteUpstream({ data: { id } }))).toBeNull()
+  expect((await db.select().from(clientSelection)).map((row) => row.upstreamIds)).toEqual([
+    [],
+    ['keep'],
+  ])
+  expect(unwrap(await listUpstreams())).toEqual([])
+})
+
+const resource = 'git+ssh://repo/a+b'
+const template = 'git+ssh://repo/{+path}'
+
+function fakeUpstreams(fail?: 'list' | 'connect') {
+  const requests: Request[] = []
+  const realFetch = globalThis.fetch
+  vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit) => {
+    const hostname = new URL(url).hostname
+    if (!hostname.endsWith('.test')) {
+      return realFetch(url, init)
+    }
+    const request = new Request(url, init)
+    requests.push(request)
+    const slug = hostname.split('.')[0]
+    if (fail === 'connect' && slug === 'bb') {
+      return new Response(null, { status: 403 })
+    }
+    if (request.method !== 'POST') {
+      return new Response(null, { status: 405 })
+    }
+    const server = new Server(
+      { name: slug, version: '1' },
+      {
+        capabilities: {
+          tools: {},
+          ...(slug === 'aa' && { resources: {} }),
+          prompts: {},
+          completions: {},
+        },
+      },
+    )
+    server.setRequestHandler(ListToolsRequestSchema, ({ params }) => {
+      if (fail === 'list' && slug === 'bb' && params?.cursor) {
+        throw new Error('sensitive detail')
+      }
+      return {
+        tools: [{ name: params?.cursor ? 'last' : 'search__all', inputSchema: { type: 'object' } }],
+        nextCursor: params?.cursor ? undefined : 'more',
+      }
+    })
+    server.setRequestHandler(CallToolRequestSchema, ({ params }) => ({
+      content:
+        params.name === 'last'
+          ? [{ type: 'resource_link', uri: resource, name: 'file' }]
+          : [{ type: 'text', text: `${slug}:${params.name}:${String(params.arguments?.q)}` }],
+    }))
+    server.setRequestHandler(ListPromptsRequestSchema, () => ({ prompts: [{ name: 'start' }] }))
+    server.setRequestHandler(GetPromptRequestSchema, ({ params }) => ({
+      messages: [
+        {
+          role: 'user',
+          content:
+            slug === 'aa'
+              ? { type: 'resource', resource: { uri: resource, text: 'example' } }
+              : { type: 'text', text: `${slug}:${params.name}` },
+        },
+      ],
+    }))
+    if (slug === 'aa') {
+      server.setRequestHandler(ListResourcesRequestSchema, () => ({
+        resources: [{ name: 'file', uri: resource }],
+      }))
+      server.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({
+        resourceTemplates: [{ name: 'folder', uriTemplate: template }],
+      }))
+      server.setRequestHandler(ReadResourceRequestSchema, ({ params }) => ({
+        contents: [{ uri: params.uri, text: `${slug}:${params.uri}` }],
+      }))
+    }
+    server.setRequestHandler(CompleteRequestSchema, ({ params: { ref } }) => ({
+      completion: { values: [slug, ref.type === 'ref/prompt' ? ref.name : ref.uri] },
+    }))
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    })
+    try {
+      await server.connect(transport)
+      return await transport.handleRequest(request)
+    } finally {
+      await server.close()
+    }
+  })
+  return requests
+}
+
+async function seed() {
+  await getDb()
+    .insert(upstream)
+    .values(
+      ['aa', 'bb', 'off', 'unselected'].map((slug) => ({
+        name: slug,
+        slug,
+        id: slug,
+        url: `https://${slug}.test/mcp`,
+        enabled: slug !== 'off',
+      })),
+    )
+}
+
+async function rpc(method: string, params: object = {}, slug?: string) {
+  const response = await handleMcp(
+    new Request('https://bridge.test/mcp' + (slug ? '/' + slug : ''), {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    }),
+    slug,
+  )
+  expect(response.status).toBe(200)
+  expect(response.headers.has('mcp-session-id')).toBe(false)
+  return response.json<{ result?: unknown; error?: unknown }>()
+}
+
+it('serves two in-process MCP servers through the stateless /mcp handler', async () => {
+  await seed()
+  const requests = fakeUpstreams()
+  expect(
+    (
+      await rpc('initialize', {
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+        clientInfo: { name: 'test', version: '1' },
+        capabilities: {},
+      })
+    ).result,
+  ).toMatchObject({
+    serverInfo: { name: 'MCP Bridge' },
+    capabilities: { tools: {}, prompts: {}, resources: {}, completions: {} },
+  })
+  expect((await rpc('tools/list')).result).toMatchObject({
+    tools: [
+      { name: 'aa__search__all' },
+      { name: 'aa__last' },
+      { name: 'bb__search__all' },
+      { name: 'bb__last' },
+    ],
+  })
+  expect(
+    (await rpc('tools/call', { name: 'bb__search__all', arguments: { q: 'a' } })).result,
+  ).toMatchObject({ content: [{ text: 'bb:search__all:a' }] })
+  expect((await rpc('tools/call', { name: 'unselected__last' })).error).toBeDefined()
+  expect((await rpc('tools/call', { name: 'aa__last' })).result).toMatchObject({
+    content: [{ name: 'aa__file', uri: 'aa+' + resource }],
+  })
+  expect((await rpc('prompts/list')).result).toMatchObject({
+    prompts: [{ name: 'aa__start' }, { name: 'bb__start' }],
+  })
+  expect((await rpc('prompts/get', { name: 'bb__start' })).result).toMatchObject({
+    messages: [{ content: { text: 'bb:start' } }],
+  })
+  expect((await rpc('prompts/get', { name: 'aa__start' })).result).toMatchObject({
+    messages: [{ content: { resource: { uri: 'aa+' + resource } } }],
+  })
+  expect((await rpc('resources/list')).result).toMatchObject({
+    resources: [{ name: 'aa__file', uri: 'aa+' + resource }],
+  })
+  expect((await rpc('resources/templates/list')).result).toMatchObject({
+    resourceTemplates: [{ name: 'aa__folder', uriTemplate: 'aa+' + template }],
+  })
+  expect((await rpc('resources/read', { uri: 'aa+' + resource })).result).toMatchObject({
+    contents: [{ uri: 'aa+' + resource, text: 'aa:' + resource }],
+  })
+  const argument = { name: 'query', value: '' }
+  expect(
+    (await rpc('completion/complete', { argument, ref: { type: 'ref/prompt', name: 'bb__start' } }))
+      .result,
+  ).toMatchObject({ completion: { values: ['bb', 'start'] } })
+  expect(
+    (
+      await rpc('completion/complete', {
+        argument,
+        ref: { type: 'ref/resource', uri: 'aa+' + template },
+      })
+    ).result,
+  ).toMatchObject({ completion: { values: ['aa', template] } })
+  expect(new Set(requests.map((r) => new URL(r.url).hostname))).toEqual(
+    new Set(['aa.test', 'bb.test']),
+  )
+})
+
+it.each(['list', 'connect'] as const)('keeps healthy names stable on %s failure', async (fail) => {
+  await seed()
+  fakeUpstreams(fail)
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect((await rpc('tools/list')).result).toMatchObject({
+    tools: [{ name: 'aa__search__all' }, { name: 'aa__last' }],
+  })
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"slug":"bb"'))
+  expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive detail')
+})
+
+it('returns a plain 503 before auth when the deployment secret is missing', async () => {
+  const previous = bindings.APP_SECRET
+  const guard = vi.mocked(verifyMcpRequest).mockClear()
+  try {
+    bindings.APP_SECRET = ''
+    const response = await handleMcp(new Request('https://bridge.test/mcp', { method: 'POST' }))
+    expect(response.status).toBe(503)
+    expect(response.headers.get('content-type')).toContain('text/plain')
+    expect(guard).not.toHaveBeenCalled()
+  } finally {
+    bindings.APP_SECRET = previous
+  }
+})
+
+it('passes through single and one-selected names and enforces auth before routing', async () => {
+  await seed()
+  fakeUpstreams()
+  const request = new Request('https://bridge.test/mcp', { method: 'POST' })
+  vi.mocked(verifyMcpRequest).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  expect((await handleMcp(request, 'missing')).status).toBe(401)
+  expect((await handleMcp(request, 'missing')).status).toBe(404)
+  expect((await handleMcp(request, 'off')).status).toBe(404)
+  for (const method of ['GET', 'DELETE']) {
+    expect((await handleMcp(new Request(request.url, { method }))).status).toBe(405)
+  }
+  expect(
+    (await rpc('tools/call', { name: 'search__all', arguments: { q: 1 } }, 'aa')).result,
+  ).toMatchObject({ content: [{ text: 'aa:search__all:1' }] })
+  vi.mocked(verifyMcpRequest).mockResolvedValueOnce({
+    clientId: 'app',
+    target: { kind: 'unified', upstreamIds: ['aa', 'missing', 'off'] },
+  })
+  expect((await rpc('resources/list')).result).toMatchObject({
+    resources: [{ name: 'file', uri: resource }],
+  })
+})
+
+it('tests saved credentials with overrides and persists counts without changing credentials', async () => {
+  const { id } = unwrap(await createUpstream({ data: { ...details, ...secrets } }))
+  const requests = fakeUpstreams()
+  const result = unwrap(
+    await testUpstream({
+      data: {
+        id,
+        url: address,
+        token: 'test-only',
+        headers: [{ name: 'X-Key', value: null }],
+      },
+    }),
+  )
+  const counts = { tools: 2, prompts: 1, resources: 1 }
+  expect(result).toEqual({ ok: true, counts, serverName: 'aa' })
+  for (const { headers } of requests) {
+    expect(headers.get('Authorization')).toBe('Bearer test-only')
+    expect(headers.get('X-Key')).toBe('header-secret')
+    expect(headers.has('X-Drop')).toBe(false)
+  }
+  expect(unwrap(await listUpstreams())[0]).toMatchObject({ status: 'ok', counts })
+  requests.length = 0
+  expect(unwrap(await testUpstream({ data: { id } }))).toMatchObject({ ok: true, counts })
+  expect(requests[0].headers.get('Authorization')).toBe('Bearer token-secret')
+})
+
+it('skips unreadable credentials without making an unauthenticated request', async () => {
+  await seed()
+  await getDb().update(upstream).set({ tokenEnc: 'bad ciphertext' }).where(eq(upstream.slug, 'bb'))
+  const requests = fakeUpstreams()
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect((await rpc('tools/list')).result).toMatchObject({
+    tools: [{ name: 'aa__search__all' }, { name: 'aa__last' }],
+  })
+  expect(requests.every((request) => request.url === address)).toBe(true)
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('unreadable_credentials'))
+})

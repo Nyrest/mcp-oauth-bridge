@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mcp-oauth-bridge",
+  "main": "src/server.ts",
+  "compatibility_date": "2026-12-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "secrets": { "required": ["APP_SECRET"] },
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mcp-oauth-bridge",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

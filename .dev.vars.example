@@ -1,0 +1,2 @@
+# Any long random string (at least 32 characters), e.g. openssl rand -base64 32
+APP_SECRET=

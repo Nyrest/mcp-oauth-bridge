@@ -1,0 +1,218 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js'
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
+import { ErrorCode, ListToolsResultSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
+import { ZodError } from 'zod'
+import type { TestResult } from '../types'
+
+type Connection = { url: string; token: string; headers: Record<string, string> }
+type Failure = Extract<TestResult, { ok: false }>['reason']
+
+export const implementation = { name: 'MCP Bridge', version: '1.0.0' }
+export const operation = { timeout: 15_000 }
+
+export function failureReason(error: unknown): Failure {
+  if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) {
+    return 'timeout'
+  }
+  if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
+    return 'timeout'
+  }
+  if (error instanceof StreamableHTTPError || error instanceof SseError) {
+    if (error.code === 401 || error.code === 403) {
+      return 'unauthorized'
+    }
+    if (error.code === 408 || error.code === 504) {
+      return 'timeout'
+    }
+    if (!error.code || error.code >= 500) {
+      return 'unreachable'
+    }
+    return 'not_mcp'
+  }
+  if (error instanceof ZodError || error instanceof SyntaxError) {
+    return 'not_mcp'
+  }
+  if (error instanceof TypeError) {
+    return 'unreachable'
+  }
+  return 'unknown'
+}
+
+// The SDK parses JSON messages in memory. Bound the aggregate bytes across pages,
+// including chunked responses and SSE, before handing streams to the SDK.
+function boundedFetch(): FetchLike {
+  let remaining = 8 * 1024 * 1024
+  return async (url, init) => {
+    const response = await fetch(url, init)
+    if (init?.method === 'POST' && (response.status === 401 || response.status === 403)) {
+      await response.body?.cancel()
+      throw new StreamableHTTPError(response.status, 'Unauthorized')
+    }
+    if (!response.body) {
+      return response
+    }
+    const reader = response.body.getReader()
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const chunk = await reader.read()
+        if (chunk.done) {
+          controller.close()
+          return
+        }
+        const bytes: unknown = chunk.value
+        if (!ArrayBuffer.isView(bytes)) {
+          throw new TypeError('Expected a byte stream')
+        }
+        remaining -= bytes.byteLength
+        if (remaining < 0) {
+          await reader.cancel()
+          throw new Error('Upstream response limit exceeded')
+        }
+        controller.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+      },
+      cancel: (reason) => reader.cancel(reason),
+    })
+    return new Response(body, { status: response.status, headers: response.headers })
+  }
+}
+
+export async function connectUpstream(connection: Connection) {
+  const url = new URL(connection.url)
+  const headers = new Headers(connection.headers)
+  if (connection.token) {
+    headers.set('Authorization', `Bearer ${connection.token}`)
+  }
+  const options = { requestInit: { headers }, fetch: boundedFetch() }
+
+  // Client.connect's own timeout excludes waiting for the SSE endpoint event
+  // and the initialized notification. Use one deadline across both attempts.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new DOMException('Timed out', 'TimeoutError')),
+      operation.timeout,
+    )
+  })
+  async function open(transport: StreamableHTTPClientTransport | SSEClientTransport) {
+    const client = new Client(implementation)
+    try {
+      await Promise.race([client.connect(transport, operation), deadline])
+      return client
+    } catch (error) {
+      await client.close()
+      throw error
+    }
+  }
+  try {
+    try {
+      return await open(new StreamableHTTPClientTransport(url, options))
+    } catch (error) {
+      const reason = failureReason(error)
+      if (reason === 'timeout') {
+        throw error
+      }
+      try {
+        return await open(new SSEClientTransport(url, options))
+      } catch (fallbackError) {
+        if (failureReason(fallbackError) === 'unauthorized') {
+          throw fallbackError
+        }
+        if (reason === 'unauthorized' || reason === 'unreachable') {
+          throw error
+        }
+        throw fallbackError
+      }
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function allPages<T>(
+  page: (cursor?: string) => Promise<{ items: T[]; nextCursor?: string }>,
+) {
+  const items: T[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  do {
+    const result = await page(cursor)
+    for (const item of result.items) {
+      items.push(item)
+    }
+    cursor = result.nextCursor
+    if (cursor !== undefined) {
+      if (seen.has(cursor)) {
+        throw new Error('Repeated cursor')
+      }
+      seen.add(cursor)
+    }
+  } while (cursor !== undefined)
+  return items
+}
+
+export function tools(client: Client) {
+  return allPages(async (cursor) => {
+    // Skip Client.listTools' dynamic compilation of upstream output schemas on Workers.
+    const { tools, nextCursor } = await client.request(
+      { method: 'tools/list', params: { cursor } },
+      ListToolsResultSchema,
+      operation,
+    )
+    return { items: tools, nextCursor }
+  })
+}
+
+export function prompts(client: Client) {
+  return allPages(async (cursor) => {
+    const { prompts, nextCursor } = await client.listPrompts({ cursor }, operation)
+    return { items: prompts, nextCursor }
+  })
+}
+
+export function resources(client: Client) {
+  return allPages(async (cursor) => {
+    const { resources, nextCursor } = await client.listResources({ cursor }, operation)
+    return { items: resources, nextCursor }
+  })
+}
+
+export function templates(client: Client) {
+  return allPages(async (cursor) => {
+    const { resourceTemplates, nextCursor } = await client.listResourceTemplates(
+      { cursor },
+      operation,
+    )
+    return { items: resourceTemplates, nextCursor }
+  })
+}
+
+export async function checkConnection(connection: Connection): Promise<TestResult> {
+  let client: Client | undefined
+  try {
+    client = await connectUpstream(connection)
+    const capabilities = client.getServerCapabilities()
+    const [toolList, promptList, resourceList] = await Promise.all([
+      capabilities?.tools ? tools(client) : [],
+      capabilities?.prompts ? prompts(client) : [],
+      capabilities?.resources ? resources(client) : [],
+    ])
+    return {
+      ok: true,
+      counts: {
+        tools: toolList.length,
+        prompts: promptList.length,
+        resources: resourceList.length,
+      },
+      serverName: client.getServerVersion()?.name,
+    }
+  } catch (error) {
+    return { ok: false, reason: failureReason(error) }
+  } finally {
+    await client?.close()
+  }
+}
