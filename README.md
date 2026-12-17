@@ -1,5 +1,7 @@
 # MCP Bridge
 
+![MCP Bridge: OAuth in, API key out. Connect OAuth-only MCP clients to servers that take an API key.](docs/social-preview.png)
+
 Connect OAuth-based MCP clients to servers that use API keys or bearer tokens. The bridge runs on Cloudflare Workers and stores encrypted server credentials in D1.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Nyrest/mcp-oauth-bridge)
