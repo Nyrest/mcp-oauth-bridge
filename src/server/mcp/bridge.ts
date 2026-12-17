@@ -1,5 +1,6 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js'
 import {
   CallToolRequestSchema,
   CallToolResultSchema,
@@ -10,14 +11,27 @@ import {
   ListResourcesRequestSchema,
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  LoggingMessageNotificationSchema,
   McpError,
+  PromptListChangedNotificationSchema,
   ReadResourceRequestSchema,
+  ResourceListChangedNotificationSchema,
+  ResourceUpdatedNotificationSchema,
+  SubscribeRequestSchema,
+  ToolListChangedNotificationSchema,
+  UnsubscribeRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
-import type { ContentBlock, ServerCapabilities } from '@modelcontextprotocol/sdk/types.js'
-import { parsePrefix, prefixName, prefixUri } from './naming'
+import type {
+  ContentBlock,
+  LoggingMessageNotification,
+  ServerCapabilities,
+  ServerNotification,
+} from '@modelcontextprotocol/sdk/types.js'
+import { parsePrefix, prefixName, prefixUiMeta, prefixUri } from './naming'
 import {
   failureReason,
   implementation,
+  longOperation,
   operation,
   prompts,
   resources,
@@ -25,8 +39,20 @@ import {
   tools,
 } from './upstream-client'
 
-type Upstream = { slug: string; client: Client }
+export type Upstream = { slug: string; client: Client }
 type Capability = 'tools' | 'prompts' | 'resources' | 'completions'
+type Separator = '__' | '+'
+type Extra = {
+  signal: AbortSignal
+  _meta?: { progressToken?: string | number }
+  sendNotification: (notification: ServerNotification) => Promise<void>
+}
+
+/** Where the bridge keeps a connection's resource subscriptions between stateless requests. */
+export type SubscriptionStore = {
+  add: (uri: string) => Promise<void>
+  remove: (uri: string) => Promise<void>
+}
 
 function prefixContent(slug: string, block: ContentBlock): ContentBlock {
   if (block.type === 'resource_link') {
@@ -45,24 +71,120 @@ export function logFailure(slug: string, method: string, reason: string) {
   console.warn(JSON.stringify({ event: 'upstream_failure', slug, method, reason }))
 }
 
-export function createBridge(upstreams: Upstream[], merged = upstreams.length > 1) {
-  const capabilities: ServerCapabilities = {}
+/** Combines what the upstreams offer. Notifications are relayed, so change and subscribe flags carry over. */
+export function mergeCapabilities(upstreams: Upstream[]): ServerCapabilities {
+  const merged: ServerCapabilities = {}
   for (const { client } of upstreams) {
-    const available = client.getServerCapabilities()
-    for (const kind of ['tools', 'prompts', 'resources', 'completions'] as const) {
-      if (available?.[kind]) {
-        capabilities[kind] = {}
+    const offered = client.getServerCapabilities()
+    if (!offered) {
+      continue
+    }
+    if (offered.tools) {
+      merged.tools = { listChanged: Boolean(merged.tools?.listChanged || offered.tools.listChanged) }
+    }
+    if (offered.prompts) {
+      merged.prompts = {
+        listChanged: Boolean(merged.prompts?.listChanged || offered.prompts.listChanged),
       }
     }
+    if (offered.resources) {
+      merged.resources = {
+        listChanged: Boolean(merged.resources?.listChanged || offered.resources.listChanged),
+        subscribe: Boolean(merged.resources?.subscribe || offered.resources.subscribe),
+      }
+    }
+    if (offered.completions) {
+      merged.completions = {}
+    }
+    if (offered.logging) {
+      merged.logging = {}
+    }
+    if (offered.extensions) {
+      // The first upstream to declare an extension sets its settings.
+      merged.extensions = { ...offered.extensions, ...merged.extensions }
+    }
   }
-  const server = new Server(implementation, { capabilities })
+  return merged
+}
+
+export function mergeInstructions(upstreams: Upstream[], merged: boolean) {
+  const parts = upstreams.flatMap(({ slug, client }) => {
+    const text = client.getInstructions()?.trim()
+    return text ? [{ slug, text }] : []
+  })
+  if (!merged) {
+    return parts[0]?.text
+  }
+  if (upstreams.length === 0) {
+    return undefined
+  }
+  const example = upstreams[0].slug
+  return [
+    `This server combines several MCP servers. Tool and prompt names start with the server's name and "__" (for example "${example}__search"). Resource addresses start with the server's name and "+".`,
+    ...parts.map(({ slug, text }) => `## ${slug}\n\n${text}`),
+  ].join('\n\n')
+}
+
+async function relay(send: () => Promise<void>) {
+  try {
+    await send()
+  } catch {
+    // No event stream is open for this request, or the client turned the feature off.
+  }
+}
+
+function requestOptions(extra: Extra, long = false): RequestOptions {
+  const token = extra._meta?.progressToken
+  return {
+    ...(long ? longOperation : operation),
+    signal: extra.signal,
+    ...(token !== undefined && {
+      onprogress: (progress) => {
+        extra
+          .sendNotification({
+            method: 'notifications/progress',
+            params: { ...progress, progressToken: token },
+          })
+          .catch(() => undefined)
+      },
+    }),
+  }
+}
+
+export function createBridge(
+  upstreams: Upstream[],
+  options: { merged?: boolean; subscriptions?: SubscriptionStore } = {},
+) {
+  const merged = options.merged ?? upstreams.length > 1
+  const capabilities = mergeCapabilities(upstreams)
+  if (!options.subscriptions && capabilities.resources) {
+    capabilities.resources.subscribe = false
+  }
+  const server = new Server(implementation, {
+    capabilities,
+    instructions: mergeInstructions(upstreams, merged),
+  })
+  // The request being handled, so upstream log lines reach the caller's response stream.
+  let active: Extra | undefined
+
+  function route(value: string, separator: Separator) {
+    const target = merged
+      ? parsePrefix(value, separator)
+      : { slug: upstreams[0]?.slug, original: value }
+    const source = upstreams.find(({ slug }) => slug === target?.slug)
+    return target && source ? { source, original: target.original } : null
+  }
+
+  function supports(source: Upstream, kind: Capability) {
+    return Boolean(source.client.getServerCapabilities()?.[kind])
+  }
 
   async function list<T>(
     kind: Capability,
     load: (client: Client) => Promise<T[]>,
     rename: (slug: string, item: T) => T,
   ) {
-    const sources = upstreams.filter(({ client }) => client.getServerCapabilities()?.[kind])
+    const sources = upstreams.filter((source) => supports(source, kind))
     const pages = await Promise.allSettled(sources.map(({ client }) => load(client)))
     return pages.flatMap((page, index) => {
       const { slug } = sources[index]
@@ -76,23 +198,71 @@ export function createBridge(upstreams: Upstream[], merged = upstreams.length > 
 
   async function forward<T>(
     kind: Capability,
-    value: string,
-    separator: '__' | '+',
+    target: ReturnType<typeof route>,
+    extra: Extra,
     call: (client: Client, original: string, slug: string) => Promise<T>,
   ) {
-    const target = merged
-      ? parsePrefix(value, separator)
-      : { slug: upstreams[0]?.slug, original: value }
-    const source = upstreams.find(({ slug }) => slug === target?.slug)
-    if (!target || !source?.client.getServerCapabilities()?.[kind]) {
+    if (!target || !supports(target.source, kind)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown upstream or unsupported operation')
     }
+    active = extra
     try {
-      return await call(source.client, target.original, source.slug)
+      return await call(target.source.client, target.original, target.source.slug)
     } catch (error) {
-      logFailure(source.slug, kind, failureReason(error))
+      if (error instanceof McpError && error.code !== ErrorCode.RequestTimeout) {
+        // The upstream answered with a protocol error (bad arguments etc.); the caller needs it.
+        throw error
+      }
+      logFailure(target.source.slug, kind, failureReason(error))
       throw new McpError(ErrorCode.InternalError, 'Upstream request failed')
+    } finally {
+      active = undefined
     }
+  }
+
+  // MCP Apps call their own tools by the upstream's original name. Accept it when exactly one
+  // selected upstream has a tool with that name.
+  async function routeTool(name: string) {
+    const target = route(name, '__')
+    if (target || !merged) {
+      return target
+    }
+    const sources = upstreams.filter((source) => supports(source, 'tools'))
+    const found = await Promise.allSettled(sources.map(({ client }) => tools(client)))
+    const owners = sources.filter(
+      (_, index) =>
+        found[index].status === 'fulfilled' &&
+        found[index].value.some((tool) => tool.name === name),
+    )
+    return owners.length === 1 ? { source: owners[0], original: name } : null
+  }
+
+  for (const { slug, client } of upstreams) {
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () =>
+      relay(() => server.sendToolListChanged()),
+    )
+    client.setNotificationHandler(PromptListChangedNotificationSchema, () =>
+      relay(() => server.sendPromptListChanged()),
+    )
+    client.setNotificationHandler(ResourceListChangedNotificationSchema, () =>
+      relay(() => server.sendResourceListChanged()),
+    )
+    client.setNotificationHandler(ResourceUpdatedNotificationSchema, ({ params }) =>
+      relay(() =>
+        server.sendResourceUpdated({ ...params, uri: merged ? prefixUri(slug, params.uri) : params.uri }),
+      ),
+    )
+    client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
+      const message: LoggingMessageNotification['params'] = merged
+        ? { ...params, logger: params.logger ? `${slug}/${params.logger}` : slug }
+        : params
+      const current = active
+      return relay(() =>
+        current
+          ? current.sendNotification({ method: 'notifications/message', params: message })
+          : server.sendLoggingMessage(message),
+      )
+    })
   }
 
   if (capabilities.tools) {
@@ -100,14 +270,15 @@ export function createBridge(upstreams: Upstream[], merged = upstreams.length > 
       tools: await list('tools', tools, (slug, tool) => ({
         ...tool,
         name: prefixName(slug, tool.name),
+        _meta: prefixUiMeta(slug, tool._meta),
       })),
     }))
-    server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
-      forward('tools', params.name, '__', async (client, name, slug) => {
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) =>
+      forward('tools', await routeTool(params.name), extra, async (client, name, slug) => {
         const result = await client.request(
           { method: 'tools/call', params: { ...params, name } },
           CallToolResultSchema,
-          operation,
+          requestOptions(extra, true),
         )
         if (!merged) {
           return result
@@ -124,9 +295,9 @@ export function createBridge(upstreams: Upstream[], merged = upstreams.length > 
         name: prefixName(slug, prompt.name),
       })),
     }))
-    server.setRequestHandler(GetPromptRequestSchema, ({ params }) =>
-      forward('prompts', params.name, '__', async (client, name, slug) => {
-        const result = await client.getPrompt({ ...params, name }, operation)
+    server.setRequestHandler(GetPromptRequestSchema, ({ params }, extra) =>
+      forward('prompts', route(params.name, '__'), extra, async (client, name, slug) => {
+        const result = await client.getPrompt({ ...params, name }, requestOptions(extra))
         if (!merged) {
           return result
         }
@@ -156,9 +327,9 @@ export function createBridge(upstreams: Upstream[], merged = upstreams.length > 
         uriTemplate: prefixUri(slug, template.uriTemplate),
       })),
     }))
-    server.setRequestHandler(ReadResourceRequestSchema, ({ params }) =>
-      forward('resources', params.uri, '+', async (client, uri, slug) => {
-        const result = await client.readResource({ ...params, uri }, operation)
+    server.setRequestHandler(ReadResourceRequestSchema, ({ params }, extra) =>
+      forward('resources', route(params.uri, '+'), extra, async (client, uri, slug) => {
+        const result = await client.readResource({ ...params, uri }, requestOptions(extra))
         if (!merged) {
           return result
         }
@@ -170,18 +341,73 @@ export function createBridge(upstreams: Upstream[], merged = upstreams.length > 
     )
   }
 
+  const store = options.subscriptions
+  if (capabilities.resources?.subscribe && store) {
+    const subscribable = (uri: string) => {
+      const target = route(uri, '+')
+      if (!target?.source.client.getServerCapabilities()?.resources?.subscribe) {
+        throw new McpError(ErrorCode.InvalidParams, 'This resource does not support updates')
+      }
+    }
+    // Stored, then applied by the connection's event stream (GET), which outlives this request.
+    server.setRequestHandler(SubscribeRequestSchema, async ({ params }) => {
+      subscribable(params.uri)
+      await store.add(params.uri)
+      return {}
+    })
+    server.setRequestHandler(UnsubscribeRequestSchema, async ({ params }) => {
+      await store.remove(params.uri)
+      return {}
+    })
+  }
+
   if (capabilities.completions) {
-    server.setRequestHandler(CompleteRequestSchema, ({ params }) => {
+    server.setRequestHandler(CompleteRequestSchema, ({ params }, extra) => {
       const { ref } = params
       if (ref.type === 'ref/prompt') {
-        return forward('completions', ref.name, '__', (client, name) =>
-          client.complete({ ...params, ref: { ...ref, name } }, operation),
+        return forward('completions', route(ref.name, '__'), extra, (client, name) =>
+          client.complete({ ...params, ref: { ...ref, name } }, requestOptions(extra)),
         )
       }
-      return forward('completions', ref.uri, '+', (client, uri) =>
-        client.complete({ ...params, ref: { ...ref, uri } }, operation),
+      return forward('completions', route(ref.uri, '+'), extra, (client, uri) =>
+        client.complete({ ...params, ref: { ...ref, uri } }, requestOptions(extra)),
       )
     })
   }
-  return server
+
+  /** Brings upstream subscriptions in line with the stored list. Returns what is now subscribed. */
+  async function syncSubscriptions(wanted: Iterable<string>, current: ReadonlySet<string>) {
+    const next = new Set(wanted)
+    const changes = [
+      ...[...next].flatMap((uri) => (current.has(uri) ? [] : [{ uri, subscribe: true }])),
+      ...[...current].flatMap((uri) => (next.has(uri) ? [] : [{ uri, subscribe: false }])),
+    ]
+    const results = await Promise.allSettled(
+      changes.map(async ({ uri, subscribe }) => {
+        const target = route(uri, '+')
+        if (!target?.source.client.getServerCapabilities()?.resources?.subscribe) {
+          return
+        }
+        const params = { uri: target.original }
+        await (subscribe
+          ? target.source.client.subscribeResource(params, operation)
+          : target.source.client.unsubscribeResource(params, operation))
+      }),
+    )
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        const { uri, subscribe } = changes[index]
+        logFailure(route(uri, '+')?.source.slug ?? 'unknown', 'subscribe', failureReason(result.reason))
+        // Try again on the next sync.
+        if (subscribe) {
+          next.delete(uri)
+        } else {
+          next.add(uri)
+        }
+      }
+    })
+    return next
+  }
+
+  return { server, syncSubscriptions }
 }

@@ -10,12 +10,20 @@ import {
   oauthConsent,
   upstream,
 } from './db/schema'
+import { readExtensions } from './mcp/connection-state'
+import type { ClientExtensions } from './mcp/upstream-client'
 import type { McpAccess } from './types'
+
+export type McpRequestAccess = McpAccess & {
+  connectionId: string
+  /** Extensions the client declared at `initialize`, saved for later stateless requests. */
+  clientExtensions?: ClientExtensions
+}
 
 export async function verifyMcpRequest(
   request: Request,
   target: { kind: 'unified' } | { kind: 'single'; slug: string },
-): Promise<McpAccess | Response> {
+): Promise<McpRequestAccess | Response> {
   const { origin, pathname } = new URL(request.url)
   const path = target.kind === 'single' ? `/mcp/${target.slug}` : '/mcp'
   const unauthorized = () =>
@@ -56,6 +64,9 @@ export async function verifyMcpRequest(
           ? sql<string | null>`(select ${upstream.id} from ${upstream} where ${upstream.slug} = ${target.slug})`
           : sql<null>`null`,
       lastUsedAt: sql<number | null>`json_extract(${link.metadata}, '$.lastUsedAt')`,
+      clientExtensions: sql<
+        string | null
+      >`json_extract(${link.metadata}, '$.clientExtensions')`,
     })
     .from(link)
     .innerJoin(oauthClient, eq(oauthClient.clientId, link.clientId))
@@ -107,6 +118,8 @@ export async function verifyMcpRequest(
   }
   return {
     clientId,
+    connectionId: connection.id,
+    clientExtensions: readExtensions(connection.clientExtensions),
     target:
       target.kind === 'single'
         ? target

@@ -169,7 +169,7 @@ async function deletedServerGrant() {
   const { db, params, authorize, accept, check, clientId } = await setupClient()
   params.set('resource', resource + '/docs')
   const { access_token: token } = await accept(await authorize())
-  expect(await check(token, direct)).toEqual({ clientId, target: direct })
+  expect(await check(token, direct)).toEqual({ clientId, connectionId: expect.any(String), target: direct })
   await db.delete(upstream).where(eq(upstream.id, 'docs'))
   return { db, token, check }
 }
@@ -246,6 +246,7 @@ it('creates the only owner, grants, refreshes, updates and revokes a real D1 con
   const tokens = await accept(search)
   expect(await check(tokens.access_token)).toEqual({
     clientId,
+    connectionId: expect.any(String),
     target: { ...unified, upstreamIds: ['docs'] },
   })
   await Promise.all(bindings.pending)
@@ -264,6 +265,7 @@ it('creates the only owner, grants, refreshes, updates and revokes a real D1 con
   const rotated = await refreshed.json<typeof tokens>()
   expect(await check(rotated.access_token)).toEqual({
     clientId,
+    connectionId: expect.any(String),
     target: { ...unified, upstreamIds: ['code'] },
   })
   expect((await disconnect(clientId)).ok).toBe(true)
@@ -272,7 +274,7 @@ it('creates the only owner, grants, refreshes, updates and revokes a real D1 con
   expect((await refresh(rotated.refresh_token)).ok).toBe(false)
   params.set('resource', resource + '/docs')
   const single = await accept(await authorize())
-  expect(await check(single.access_token, direct)).toEqual({ clientId, target: direct })
+  expect(await check(single.access_token, direct)).toEqual({ clientId, connectionId: expect.any(String), target: direct })
   expect(await check(tokens.access_token)).toMatchObject({ status: 401 })
   expect((await disconnect(clientId)).ok).toBe(true)
   params.delete('resource')
@@ -280,6 +282,7 @@ it('creates the only owner, grants, refreshes, updates and revokes a real D1 con
   const fallback = await accept(await authorize())
   expect(await check(fallback.access_token)).toEqual({
     clientId,
+    connectionId: expect.any(String),
     target: { ...unified, upstreamIds: ['docs'] },
   })
   expect(await check(tokens.access_token)).toMatchObject({ status: 401 })

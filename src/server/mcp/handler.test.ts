@@ -11,12 +11,22 @@ import {
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
+  SubscribeRequestSchema,
+  UnsubscribeRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { getPlatformProxy } from 'wrangler'
 import { eq } from 'drizzle-orm'
 import { getDb } from '../db'
-import { upstream, clientSelection } from '../db/schema'
+import { z } from 'zod'
+import {
+  upstream,
+  clientSelection,
+  oauthClient,
+  oauthClientResource,
+  oauthResource,
+} from '../db/schema'
+import { loadSubscriptions } from './connection-state'
 import {
   createUpstream,
   deleteUpstream,
@@ -71,6 +81,7 @@ beforeEach(async () => {
   await db.batch([db.delete(upstream), db.delete(clientSelection)])
   vi.mocked(verifyMcpRequest).mockImplementation(async (_, target) => ({
     clientId: 'app',
+    connectionId: 'conn',
     target:
       target.kind === 'single'
         ? target
@@ -178,8 +189,23 @@ it('stores ciphertext only, preserves masked fields, removes omitted headers, an
 const resource = 'git+ssh://repo/a+b'
 const template = 'git+ssh://repo/{+path}'
 
-function fakeUpstreams(fail?: 'list' | 'connect') {
+const uiExtension = 'io.modelcontextprotocol/ui'
+
+type Fake = {
+  requests: Request[]
+  /** JSON-RPC messages each upstream received, by slug. */
+  messages: { slug: string; body: { method?: string; params?: { capabilities?: object } } }[]
+  /** Event streams (GET) the bridge opened to each upstream, by slug. */
+  streams: Map<string, ReadableStreamDefaultController<Uint8Array>>
+}
+
+function fakeUpstreams(fail?: 'list' | 'connect', rich = false): Fake['requests'] & Fake {
   const requests: Request[] = []
+  const fake = Object.assign(requests, {
+    requests,
+    messages: [] as Fake['messages'],
+    streams: new Map<string, ReadableStreamDefaultController<Uint8Array>>(),
+  })
   const realFetch = globalThis.fetch
   vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit) => {
     const hostname = new URL(url).hostname
@@ -192,35 +218,76 @@ function fakeUpstreams(fail?: 'list' | 'connect') {
     if (fail === 'connect' && slug === 'bb') {
       return new Response(null, { status: 403 })
     }
+    if (rich && request.method === 'GET') {
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          fake.streams.set(slug, controller)
+        },
+        cancel: () => {
+          fake.streams.delete(slug)
+        },
+      })
+      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
     if (request.method !== 'POST') {
       return new Response(null, { status: 405 })
     }
+    fake.messages.push({ slug, body: await request.clone().json() })
     const server = new Server(
       { name: slug, version: '1' },
       {
         capabilities: {
-          tools: {},
-          ...(slug === 'aa' && { resources: {} }),
+          tools: rich ? { listChanged: true } : {},
+          ...(slug === 'aa' && { resources: rich ? { subscribe: true, listChanged: true } : {} }),
           prompts: {},
           completions: {},
+          ...(rich && { logging: {} }),
+          ...(rich && slug === 'aa' && { extensions: { [uiExtension]: {} } }),
         },
+        ...(rich && { instructions: `Use ${slug} carefully.` }),
       },
     )
     server.setRequestHandler(ListToolsRequestSchema, ({ params }) => {
       if (fail === 'list' && slug === 'bb' && params?.cursor) {
         throw new Error('sensitive detail')
       }
+      if (params?.cursor) {
+        const app = {
+          name: 'slow',
+          inputSchema: { type: 'object' as const },
+          _meta: { ui: { resourceUri: 'ui://app/view.html' }, 'ui/resourceUri': 'ui://app/view.html' },
+        }
+        return {
+          tools: [
+            { name: 'last', inputSchema: { type: 'object' as const } },
+            ...(rich && slug === 'aa' ? [app] : []),
+          ],
+        }
+      }
+      return { tools: [{ name: 'search__all', inputSchema: { type: 'object' } }], nextCursor: 'more' }
+    })
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+      if (params.name === 'slow') {
+        const token = extra._meta?.progressToken
+        if (token !== undefined) {
+          await extra.sendNotification({
+            method: 'notifications/progress',
+            params: { progressToken: token, progress: 1, total: 2 },
+          })
+        }
+        await extra.sendNotification({
+          method: 'notifications/message',
+          params: { level: 'info', logger: 'job', data: 'working' },
+        })
+        return { content: [{ type: 'text', text: `${slug}:slow` }] }
+      }
       return {
-        tools: [{ name: params?.cursor ? 'last' : 'search__all', inputSchema: { type: 'object' } }],
-        nextCursor: params?.cursor ? undefined : 'more',
+        content:
+          params.name === 'last'
+            ? [{ type: 'resource_link', uri: resource, name: 'file' }]
+            : [{ type: 'text', text: `${slug}:${params.name}:${String(params.arguments?.q)}` }],
       }
     })
-    server.setRequestHandler(CallToolRequestSchema, ({ params }) => ({
-      content:
-        params.name === 'last'
-          ? [{ type: 'resource_link', uri: resource, name: 'file' }]
-          : [{ type: 'text', text: `${slug}:${params.name}:${String(params.arguments?.q)}` }],
-    }))
     server.setRequestHandler(ListPromptsRequestSchema, () => ({ prompts: [{ name: 'start' }] }))
     server.setRequestHandler(GetPromptRequestSchema, ({ params }) => ({
       messages: [
@@ -247,19 +314,65 @@ function fakeUpstreams(fail?: 'list' | 'connect') {
     server.setRequestHandler(CompleteRequestSchema, ({ params: { ref } }) => ({
       completion: { values: [slug, ref.type === 'ref/prompt' ? ref.name : ref.uri] },
     }))
+    if (rich && slug === 'aa') {
+      server.setRequestHandler(SubscribeRequestSchema, () => ({}))
+      server.setRequestHandler(UnsubscribeRequestSchema, () => ({}))
+    }
+    // Streamed replies carry progress and log messages; read them fully before closing.
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
-      enableJsonResponse: true,
+      enableJsonResponse: !rich,
     })
     try {
       await server.connect(transport)
-      return await transport.handleRequest(request)
+      const response = await transport.handleRequest(request)
+      const text = await response.text()
+      return new Response(response.status === 202 ? null : text, response)
     } finally {
       await server.close()
     }
   })
-  return requests
+  return fake
 }
+
+function push(fake: Fake, slug: string, method: string, params: object = {}) {
+  const data = JSON.stringify({ jsonrpc: '2.0', method, params })
+  fake.streams.get(slug)?.enqueue(new TextEncoder().encode(`event: message\ndata: ${data}\n\n`))
+}
+
+async function seedConnection() {
+  const db = getDb()
+  const identifier = 'https://bridge.test/mcp'
+  await db.batch([
+    db.delete(oauthClientResource),
+    db.delete(oauthResource),
+    db.delete(oauthClient),
+    db.insert(oauthClient).values({ id: 'c', clientId: 'app', redirectUris: [] }),
+    db.insert(oauthResource).values({ id: 'r', identifier, name: 'Bridge' }),
+    db
+      .insert(oauthClientResource)
+      .values({ id: 'conn', clientId: 'app', resourceId: identifier, metadata: {} }),
+  ])
+}
+
+const sseMessage = z.looseObject({
+  method: z.string().optional(),
+  params: z.unknown().optional(),
+  result: z.unknown().optional(),
+  error: z.unknown().optional(),
+})
+
+/** Parses an SSE response body into its JSON-RPC messages. */
+function sseMessages(text: string) {
+  return text
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => sseMessage.parse(JSON.parse(line.slice(6))))
+}
+
+const toolList = z.object({
+  tools: z.array(z.looseObject({ name: z.string(), _meta: z.unknown().optional() })),
+})
 
 async function seed() {
   await getDb()
@@ -275,8 +388,8 @@ async function seed() {
     )
 }
 
-async function rpc(method: string, params: object = {}, slug?: string) {
-  const response = await handleMcp(
+function post(method: string, params: object = {}, slug?: string) {
+  return handleMcp(
     new Request('https://bridge.test/mcp' + (slug ? '/' + slug : ''), {
       method: 'POST',
       headers: {
@@ -287,10 +400,25 @@ async function rpc(method: string, params: object = {}, slug?: string) {
     }),
     slug,
   )
+}
+
+async function rpc(method: string, params: object = {}, slug?: string) {
+  const response = await post(method, params, slug)
   expect(response.status).toBe(200)
   expect(response.headers.has('mcp-session-id')).toBe(false)
+  if (response.headers.get('content-type')?.includes('text/event-stream')) {
+    const reply = sseMessages(await response.text()).find((m) => 'result' in m || 'error' in m)
+    return reply ?? {}
+  }
   return response.json<{ result?: unknown; error?: unknown }>()
 }
+
+const initialize = (capabilities: object = {}) =>
+  rpc('initialize', {
+    protocolVersion: LATEST_PROTOCOL_VERSION,
+    clientInfo: { name: 'test', version: '1' },
+    capabilities,
+  })
 
 it('serves two in-process MCP servers through the stateless /mcp handler', async () => {
   await seed()
@@ -399,6 +527,7 @@ it('passes through single and one-selected names and enforces auth before routin
   ).toMatchObject({ content: [{ text: 'aa:search__all:1' }] })
   vi.mocked(verifyMcpRequest).mockResolvedValueOnce({
     clientId: 'app',
+    connectionId: 'conn',
     target: { kind: 'unified', upstreamIds: ['aa', 'missing', 'off'] },
   })
   expect((await rpc('resources/list')).result).toMatchObject({
@@ -442,4 +571,138 @@ it('skips unreadable credentials without making an unauthenticated request', asy
   })
   expect(requests.every((request) => request.url === address)).toBe(true)
   expect(log).toHaveBeenCalledWith(expect.stringContaining('unreadable_credentials'))
+})
+
+it('merges capabilities, extensions and instructions, and passes client extensions upstream', async () => {
+  await seed()
+  await seedConnection()
+  const fake = fakeUpstreams(undefined, true)
+  const ui = { mimeTypes: ['text/html;profile=mcp-app'] }
+  const { result } = await initialize({ extensions: { [uiExtension]: ui } })
+  expect(result).toMatchObject({
+    capabilities: {
+      tools: { listChanged: true },
+      resources: { listChanged: true, subscribe: true },
+      logging: {},
+      extensions: { [uiExtension]: {} },
+    },
+  })
+  const { instructions } = z.object({ instructions: z.string() }).parse(result)
+  expect(instructions).toContain('aa__search')
+  expect(instructions).toContain('## aa\n\nUse aa carefully.')
+  expect(instructions).toContain('## bb\n\nUse bb carefully.')
+  const upstreamInit = fake.messages.filter((m) => m.body.method === 'initialize')
+  expect(upstreamInit).toHaveLength(2)
+  for (const { body } of upstreamInit) {
+    expect(body.params?.capabilities).toEqual({ extensions: { [uiExtension]: ui } })
+  }
+  const [row] = await getDb()
+    .select({ metadata: oauthClientResource.metadata })
+    .from(oauthClientResource)
+    .where(eq(oauthClientResource.id, 'conn'))
+  expect(row.metadata).toMatchObject({ clientExtensions: { [uiExtension]: ui } })
+
+  // Later stateless requests reuse what the client declared at initialize.
+  fake.messages.length = 0
+  vi.mocked(verifyMcpRequest).mockResolvedValueOnce({
+    clientId: 'app',
+    connectionId: 'conn',
+    clientExtensions: { [uiExtension]: ui },
+    target: { kind: 'unified', upstreamIds: ['aa', 'bb'] },
+  })
+  const { tools } = toolList.parse((await rpc('tools/list')).result)
+  expect(tools.find((tool) => tool.name === 'aa__slow')?._meta).toEqual({
+    ui: { resourceUri: 'aa+ui://app/view.html' },
+    'ui/resourceUri': 'aa+ui://app/view.html',
+  })
+  expect(fake.messages.find((m) => m.body.method === 'initialize')?.body.params?.capabilities).toEqual(
+    { extensions: { [uiExtension]: ui } },
+  )
+})
+
+it('passes instructions through unchanged on a direct entry', async () => {
+  await seed()
+  fakeUpstreams(undefined, true)
+  const { result } = await rpc(
+    'initialize',
+    { protocolVersion: LATEST_PROTOCOL_VERSION, clientInfo: { name: 't', version: '1' }, capabilities: {} },
+    'aa',
+  )
+  expect(result).toMatchObject({ instructions: 'Use aa carefully.' })
+  const { tools } = toolList.parse((await rpc('tools/list', {}, 'aa')).result)
+  expect(tools[2]._meta).toMatchObject({ ui: { resourceUri: 'ui://app/view.html' } })
+})
+
+it('streams progress and log messages during a tool call and accepts an app tool by its own name', async () => {
+  await seed()
+  fakeUpstreams(undefined, true)
+  const response = await post('tools/call', { name: 'aa__slow', _meta: { progressToken: 'p1' } })
+  expect(response.headers.get('content-type')).toContain('text/event-stream')
+  const messages = sseMessages(await response.text())
+  expect(messages).toEqual([
+    expect.objectContaining({
+      method: 'notifications/progress',
+      params: expect.objectContaining({ progressToken: 'p1', progress: 1, total: 2 }),
+    }),
+    expect.objectContaining({
+      method: 'notifications/message',
+      params: { level: 'info', logger: 'aa/job', data: 'working' },
+    }),
+    expect.objectContaining({ result: { content: [{ type: 'text', text: 'aa:slow' }] } }),
+  ])
+  // MCP Apps call tools by the upstream's name; that works when only one server has it.
+  expect((await rpc('tools/call', { name: 'slow' })).result).toMatchObject({
+    content: [{ text: 'aa:slow' }],
+  })
+  expect((await rpc('tools/call', { name: 'last' })).error).toBeDefined()
+})
+
+it('relays list changes and subscribed resource updates on the event stream', async () => {
+  await seed()
+  await seedConnection()
+  const fake = fakeUpstreams(undefined, true)
+  expect((await rpc('resources/subscribe', { uri: 'aa+' + resource })).result).toEqual({})
+  expect((await rpc('resources/subscribe', { uri: 'bb+nothing' })).error).toBeDefined()
+  expect(await loadSubscriptions('conn')).toEqual(['aa+' + resource])
+
+  const response = await handleMcp(
+    new Request('https://bridge.test/mcp', { headers: { accept: 'text/event-stream' } }),
+  )
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toContain('text/event-stream')
+  const subscribe = fake.messages.find((m) => m.body.method === 'resources/subscribe')
+  expect(subscribe).toMatchObject({ slug: 'aa', body: { params: { uri: resource } } })
+
+  await vi.waitFor(() => expect(fake.streams.has('aa')).toBe(true))
+  push(fake, 'aa', 'notifications/tools/list_changed')
+  push(fake, 'bb', 'notifications/prompts/list_changed')
+  push(fake, 'aa', 'notifications/resources/updated', { uri: resource })
+
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  await vi.waitFor(async () => {
+    const { value } = await reader.read()
+    text += decoder.decode(value)
+    expect(text).toContain('notifications/resources/updated')
+  })
+  const events = sseMessages(text)
+  expect(events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ method: 'notifications/tools/list_changed' }),
+      expect.objectContaining({ method: 'notifications/prompts/list_changed' }),
+      expect.objectContaining({
+        method: 'notifications/resources/updated',
+        params: { uri: 'aa+' + resource },
+      }),
+    ]),
+  )
+  // Closing the client's stream closes the bridge's upstream streams too.
+  await reader.cancel()
+  const upstreamStreams = fake.requests.filter((request) => request.method === 'GET')
+  expect(upstreamStreams.length).toBeGreaterThanOrEqual(2)
+  await vi.waitFor(() => expect(upstreamStreams.every((r) => r.signal.aborted)).toBe(true))
+
+  expect((await rpc('resources/unsubscribe', { uri: 'aa+' + resource })).result).toEqual({})
+  expect(await loadSubscriptions('conn')).toEqual([])
 })

@@ -6,6 +6,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { ErrorCode, ListToolsResultSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
+import type { ClientCapabilities } from '@modelcontextprotocol/sdk/types.js'
 import { ZodError } from 'zod'
 import type { TestResult } from '../types'
 
@@ -14,6 +15,12 @@ type Failure = Extract<TestResult, { ok: false }>['reason']
 
 export const implementation = { name: 'MCP Bridge', version: '1.0.0' }
 export const operation = { timeout: 15_000 }
+// Tool calls can run long; progress from the upstream keeps them alive up to the total cap.
+export const longOperation = {
+  timeout: 60_000,
+  resetTimeoutOnProgress: true,
+  maxTotalTimeout: 10 * 60_000,
+}
 
 export function failureReason(error: unknown): Failure {
   if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) {
@@ -81,7 +88,10 @@ function boundedFetch(): FetchLike {
   }
 }
 
-export async function connectUpstream(connection: Connection) {
+/** Extensions the downstream client declared (e.g. MCP Apps), passed on so upstreams can offer them. */
+export type ClientExtensions = NonNullable<ClientCapabilities['extensions']>
+
+export async function connectUpstream(connection: Connection, extensions?: ClientExtensions) {
   const url = new URL(connection.url)
   const headers = new Headers(connection.headers)
   if (connection.token) {
@@ -99,7 +109,9 @@ export async function connectUpstream(connection: Connection) {
     )
   })
   async function open(transport: StreamableHTTPClientTransport | SSEClientTransport) {
-    const client = new Client(implementation)
+    const client = new Client(implementation, {
+      capabilities: extensions ? { extensions } : {},
+    })
     try {
       await Promise.race([client.connect(transport, operation), deadline])
       return client

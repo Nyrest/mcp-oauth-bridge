@@ -83,6 +83,9 @@ Need another key later? Add a label — never a new secret.
   - Resources: rewrite URIs to a bridge-owned form that encodes the slug, and map back on read.
   - Route each call to the right upstream by its prefix; strip the prefix before forwarding.
   - If one upstream fails, keep serving the others and log the failure.
+  - MCP Apps: rewrite `ui://` links in tool `_meta` like resource URIs. A tool called by its unprefixed name is accepted when exactly one selected upstream has it (apps call their own tools that way).
+- **Pass-through, both modes:** merge upstream capabilities (incl. `listChanged`, `subscribe`, `logging`) and `capabilities.extensions`; forward `instructions` (merged: one section per slug). Extensions the client declares at `initialize` are saved on its connection and declared to upstreams on every later request.
+- **Events:** requests are stateless. `tools/call` answers as a stream so progress and log messages arrive while it runs; a dropped stream cancels the upstream call. `GET` opens the event stream (list changes, subscribed resource updates, logs). Subscriptions are saved on the connection and applied by that stream. Sampling, elicitation and roots are not supported (they need sessions).
 - Slugs: lowercase `a-z0-9-`, unique, not reserved (`api`, `auth`, `oauth`, `settings`, ...). Changing a slug warns that connected clients must reconnect.
 
 ### Upstream management (web UI)
