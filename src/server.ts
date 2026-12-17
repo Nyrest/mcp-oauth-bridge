@@ -1,8 +1,10 @@
 import handler from '@tanstack/react-start/server-entry'
 import { paraglideMiddleware } from './paraglide/server.js'
+import { ensureMigrated } from './server/db/migrate'
 
 export default {
-  fetch(request: Request) {
+  async fetch(request: Request, env: Env) {
+    await ensureMigrated(env.DB)
     // Locale detection is for rendered pages. Avoid cloning streamed API request bodies.
     if (
       request.method !== 'GET' ||

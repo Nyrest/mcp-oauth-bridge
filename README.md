@@ -12,9 +12,10 @@ Install Bun and a current Node.js LTS release. Copy `.dev.vars.example` to `.dev
 
 ```sh
 bun install
-bunx wrangler d1 migrations apply DB --local
 bun run dev
 ```
+
+The database tables are created automatically on the first request, both locally and after deploying.
 
 Open the local URL printed by Vite. Installation generates Worker types and locale modules even without a local secret. Run `bun run prepare` to regenerate them manually.
 
@@ -24,7 +25,6 @@ With the local secret configured, use the same fresh directory in both Wrangler 
 
 ```sh
 bun run build
-bunx wrangler d1 migrations apply DB --local --persist-to .wrangler/preview-1 --force
 bunx wrangler dev --config dist/server/wrangler.json --local --persist-to .wrangler/preview-1
 ```
 

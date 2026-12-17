@@ -48,7 +48,7 @@ Run `typecheck`, `lint`, and `test` before finishing any task. Use `bun run test
 - **One required secret: `APP_SECRET`.** Nothing else goes in env vars; everything else is configured in the web UI.
 - The Deploy button prompts for `APP_SECRET` (listed in `.dev.vars.example` with a hint such as "any long random string, e.g. `openssl rand -base64 32`").
 - `wrangler.jsonc` declares the D1 binding without a fixed `database_id` so the Deploy button can provision it.
-- The `deploy` script applies D1 migrations before `wrangler deploy`.
+- The Worker applies any pending bundled migrations on its first request (`src/server/db/migrate.ts`, tracked in Wrangler's `d1_migrations` table), so a fresh deploy works even when the build skips migrations. The `deploy` script runs `wrangler deploy` first (which provisions D1), then applies migrations.
 - Base URL is derived from the incoming request — never hardcoded.
 
 ### Secrets and encryption
