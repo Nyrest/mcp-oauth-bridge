@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { applyMigrations, bundledMigrations } from '../db/migrate'
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -77,8 +77,7 @@ async function setupClient() {
   })
   const { DB } = proxy.env
   Object.assign(bindings.env, { DB })
-  const sql = await readFile('migrations/0000_ambiguous_mimic.sql', 'utf-8')
-  await DB.batch(sql.split('--> statement-breakpoint').map((s) => DB.prepare(s.trim())))
+  await applyMigrations(DB, bundledMigrations)
   const setup = new Request(origin + '/setup', post(owner))
   expect(await registerOwner(setup, owner)).toEqual({ ok: true, data: null })
   expect(await registerOwner(setup, owner)).toEqual({ ok: false, code: 'owner_exists' })

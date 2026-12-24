@@ -18,9 +18,11 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as DotwellKnownOauthAuthorizationServerRouteImport } from './routes/[.]well-known.oauth-authorization-server'
 import { Route as DotwellKnownOauthProtectedResourceRouteImport } from './routes/[.]well-known.oauth-protected-resource'
 import { Route as McpSlugRouteImport } from './routes/mcp.$slug'
+import { Route as OauthClientMetadataDotjsonRouteImport } from './routes/oauth.client-metadata[.]json'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 import { Route as DotwellKnownOauthProtectedResourceMcpRouteImport } from './routes/[.]well-known.oauth-protected-resource.mcp'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiServersCallbackRouteImport } from './routes/api/servers.callback'
 import { Route as DotwellKnownOauthProtectedResourceMcpSlugRouteImport } from './routes/[.]well-known.oauth-protected-resource.mcp.$slug'
 
 const IndexRoute = IndexRouteImport.update({
@@ -70,6 +72,12 @@ const McpSlugRoute = McpSlugRouteImport.update({
   path: '/$slug',
   getParentRoute: () => McpRoute,
 } as any)
+const OauthClientMetadataDotjsonRoute =
+  OauthClientMetadataDotjsonRouteImport.update({
+    id: '/oauth/client-metadata.json',
+    path: '/oauth/client-metadata.json',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const OauthConsentRoute = OauthConsentRouteImport.update({
   id: '/oauth/consent',
   path: '/oauth/consent',
@@ -84,6 +92,11 @@ const DotwellKnownOauthProtectedResourceMcpRoute =
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiServersCallbackRoute = ApiServersCallbackRouteImport.update({
+  id: '/api/servers/callback',
+  path: '/api/servers/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DotwellKnownOauthProtectedResourceMcpSlugRoute =
@@ -103,9 +116,11 @@ export interface FileRoutesByFullPath {
   '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRoute
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceRouteWithChildren
   '/mcp/$slug': typeof McpSlugRoute
+  '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/servers/callback': typeof ApiServersCallbackRoute
   '/.well-known/oauth-protected-resource/mcp/$slug': typeof DotwellKnownOauthProtectedResourceMcpSlugRoute
 }
 export interface FileRoutesByTo {
@@ -118,9 +133,11 @@ export interface FileRoutesByTo {
   '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRoute
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceRouteWithChildren
   '/mcp/$slug': typeof McpSlugRoute
+  '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/servers/callback': typeof ApiServersCallbackRoute
   '/.well-known/oauth-protected-resource/mcp/$slug': typeof DotwellKnownOauthProtectedResourceMcpSlugRoute
 }
 export interface FileRoutesById {
@@ -134,9 +151,11 @@ export interface FileRoutesById {
   '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRoute
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceRouteWithChildren
   '/mcp/$slug': typeof McpSlugRoute
+  '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/servers/callback': typeof ApiServersCallbackRoute
   '/.well-known/oauth-protected-resource/mcp/$slug': typeof DotwellKnownOauthProtectedResourceMcpSlugRoute
 }
 export interface FileRouteTypes {
@@ -151,9 +170,11 @@ export interface FileRouteTypes {
     | '/.well-known/oauth-authorization-server'
     | '/.well-known/oauth-protected-resource'
     | '/mcp/$slug'
+    | '/oauth/client-metadata.json'
     | '/oauth/consent'
     | '/.well-known/oauth-protected-resource/mcp'
     | '/api/auth/$'
+    | '/api/servers/callback'
     | '/.well-known/oauth-protected-resource/mcp/$slug'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -166,9 +187,11 @@ export interface FileRouteTypes {
     | '/.well-known/oauth-authorization-server'
     | '/.well-known/oauth-protected-resource'
     | '/mcp/$slug'
+    | '/oauth/client-metadata.json'
     | '/oauth/consent'
     | '/.well-known/oauth-protected-resource/mcp'
     | '/api/auth/$'
+    | '/api/servers/callback'
     | '/.well-known/oauth-protected-resource/mcp/$slug'
   id:
     | '__root__'
@@ -181,9 +204,11 @@ export interface FileRouteTypes {
     | '/.well-known/oauth-authorization-server'
     | '/.well-known/oauth-protected-resource'
     | '/mcp/$slug'
+    | '/oauth/client-metadata.json'
     | '/oauth/consent'
     | '/.well-known/oauth-protected-resource/mcp'
     | '/api/auth/$'
+    | '/api/servers/callback'
     | '/.well-known/oauth-protected-resource/mcp/$slug'
   fileRoutesById: FileRoutesById
 }
@@ -196,8 +221,10 @@ export interface RootRouteChildren {
   SignInRoute: typeof SignInRoute
   DotwellKnownOauthAuthorizationServerRoute: typeof DotwellKnownOauthAuthorizationServerRoute
   DotwellKnownOauthProtectedResourceRoute: typeof DotwellKnownOauthProtectedResourceRouteWithChildren
+  OauthClientMetadataDotjsonRoute: typeof OauthClientMetadataDotjsonRoute
   OauthConsentRoute: typeof OauthConsentRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiServersCallbackRoute: typeof ApiServersCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -265,6 +292,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof McpSlugRouteImport
       parentRoute: typeof McpRoute
     }
+    '/oauth/client-metadata.json': {
+      id: '/oauth/client-metadata.json'
+      path: '/oauth/client-metadata.json'
+      fullPath: '/oauth/client-metadata.json'
+      preLoaderRoute: typeof OauthClientMetadataDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/oauth/consent': {
       id: '/oauth/consent'
       path: '/oauth/consent'
@@ -284,6 +318,13 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/servers/callback': {
+      id: '/api/servers/callback'
+      path: '/api/servers/callback'
+      fullPath: '/api/servers/callback'
+      preLoaderRoute: typeof ApiServersCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.well-known/oauth-protected-resource/mcp/$slug': {
@@ -347,8 +388,10 @@ const rootRouteChildren: RootRouteChildren = {
     DotwellKnownOauthAuthorizationServerRoute,
   DotwellKnownOauthProtectedResourceRoute:
     DotwellKnownOauthProtectedResourceRouteWithChildren,
+  OauthClientMetadataDotjsonRoute: OauthClientMetadataDotjsonRoute,
   OauthConsentRoute: OauthConsentRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiServersCallbackRoute: ApiServersCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

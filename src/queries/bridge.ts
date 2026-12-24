@@ -14,6 +14,8 @@ const errors = {
   slug_reserved: m.errors_slug_reserved,
   invalid_url: m.errors_invalid_url,
   invalid_input: m.errors_invalid_input,
+  app_details_needed: m.errors_app_details,
+  sign_in_unavailable: m.errors_sign_in_unavailable,
 } satisfies Record<ErrorCode, () => string>
 
 export class RequestError extends Error {
@@ -54,6 +56,7 @@ export function testMessage(result: TestResult) {
   return {
     unreachable: m.errors_unreachable,
     unauthorized: m.errors_token,
+    signed_out: m.errors_signed_out,
     not_mcp: m.errors_not_mcp,
     timeout: m.errors_timeout,
     unknown: m.errors_unknown,

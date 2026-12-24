@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import {
@@ -18,9 +17,13 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { getPlatformProxy } from 'wrangler'
 import { eq } from 'drizzle-orm'
 import { getDb } from '../db'
+import { ensureMigrated } from '../db/migrate'
+import { encrypt } from '../crypto'
+import { mockUpstreamAuth } from '../mock-upstream-auth'
 import { z } from 'zod'
 import {
   upstream,
+  upstreamOAuth,
   clientSelection,
   oauthClient,
   oauthClientResource,
@@ -30,8 +33,10 @@ import { loadSubscriptions } from './connection-state'
 import {
   createUpstream,
   deleteUpstream,
+  detectUpstream,
   listUpstreams,
   setUpstreamEnabled,
+  startUpstreamSignIn,
   testUpstream,
   updateUpstream,
 } from '../fns/upstreams'
@@ -41,7 +46,12 @@ import { connectionDetails, validAddress } from './credentials'
 import { handleMcp } from './handler'
 
 const bindings = vi.hoisted(() => ({ APP_SECRET: 'test-only-secret'.repeat(3) }))
-vi.mock('cloudflare:workers', () => ({ env: bindings }))
+vi.mock('cloudflare:workers', () => ({
+  env: bindings,
+  DurableObject: class {
+    constructor(readonly ctx: DurableObjectState, readonly env: Env) {}
+  },
+}))
 vi.mock('../mcp-auth', () => ({ verifyMcpRequest: vi.fn() }))
 vi.mock('../middleware', () => ({ requireOwner: 'owner' }))
 vi.mock('@tanstack/react-start/server', () => ({
@@ -60,8 +70,9 @@ vi.mock('@tanstack/react-start', () => ({
         validate = fn
         return this
       },
-      handler<T>(fn: (ctx: { data: unknown }) => Promise<Result<T>>) {
-        return (options?: { data: unknown }) => fn({ data: validate?.(options?.data) })
+      handler<T>(fn: (ctx: { data: unknown; context: object }) => Promise<Result<T>>) {
+        const context = { session: { id: 'owner-session' } }
+        return (options?: { data: unknown }) => fn({ data: validate?.(options?.data), context })
       },
     }
   },
@@ -71,8 +82,8 @@ beforeAll(async () => {
   const proxy = await getPlatformProxy<Env>({ persist: false, remoteBindings: false })
   const { DB } = proxy.env
   Object.assign(bindings, { DB })
-  const sql = await readFile('migrations/0000_ambiguous_mimic.sql', 'utf-8')
-  await DB.batch(sql.split('--> statement-breakpoint').map((s) => DB.prepare(s.trim())))
+  mockUpstreamAuth(bindings)
+  await ensureMigrated(DB)
   return () => proxy.dispose()
 }, 15_000)
 
@@ -124,6 +135,21 @@ it('limits addresses to HTTPS or localhost HTTP', () => {
   ]) {
     expect(validAddress(url)).toBe(false)
   }
+})
+
+it('validates detection and sign-in requests before contacting an upstream', async () => {
+  const { id } = unwrap(await createUpstream({ data: details }))
+  const requests = fakeUpstreams()
+  expect(await detectUpstream({ data: { url: 'http://aa.test' } })).toEqual({
+    ok: false,
+    code: 'invalid_url',
+  })
+  expect(await startUpstreamSignIn({ data: { id: '' } })).toMatchObject({ code: 'invalid_input' })
+  expect(await startUpstreamSignIn({ data: { id: 'missing' } })).toMatchObject({ code: 'not_found' })
+  expect(await startUpstreamSignIn({ data: { id } })).toMatchObject({ code: 'invalid_input' })
+  expect(requests).toHaveLength(0)
+  expect(unwrap(await detectUpstream({ data: { url: address } }))).toEqual({ kind: 'open' })
+  expect(requests[0].headers.has('Authorization')).toBe(false)
 })
 
 it('stores ciphertext only, preserves masked fields, removes omitted headers, and prunes selections', async () => {
@@ -571,6 +597,69 @@ it('skips unreadable credentials without making an unauthenticated request', asy
   })
   expect(requests.every((request) => request.url === address)).toBe(true)
   expect(log).toHaveBeenCalledWith(expect.stringContaining('unreadable_credentials'))
+})
+
+it('skips signed-out servers and keeps serving their peers', async () => {
+  await seed()
+  await getDb().update(upstream).set({ authType: 'oauth' }).where(eq(upstream.slug, 'bb'))
+  const requests = fakeUpstreams()
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect((await rpc('tools/list')).result).toMatchObject({
+    tools: [{ name: 'aa__search__all' }, { name: 'aa__last' }],
+  })
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"reason":"signed_out"'))
+  expect(unwrap(await testUpstream({ data: { id: 'bb' } }))).toEqual({
+    ok: false,
+    reason: 'signed_out',
+  })
+  expect(requests.every((request) => request.url === address)).toBe(true)
+})
+
+it('reports unreachable for a connected server without a usable token and serves its peers', async () => {
+  await seed()
+  await getDb().update(upstream).set({ authType: 'oauth' }).where(eq(upstream.id, 'bb'))
+  await getDb().insert(upstreamOAuth).values({
+    upstreamId: 'bb',
+    status: 'connected',
+    tokensEnc: await encrypt(JSON.stringify({ access_token: 'expired', token_type: 'Bearer' })),
+    expiresAt: Date.now() - 1,
+  })
+  const requests = fakeUpstreams()
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect((await rpc('tools/list')).result).toMatchObject({
+    tools: [{ name: 'aa__search__all' }, { name: 'aa__last' }],
+  })
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"reason":"unreachable"'))
+  expect(unwrap(await testUpstream({ data: { id: 'bb' } }))).toEqual({
+    ok: false,
+    reason: 'unreachable',
+  })
+  expect(requests.every((request) => request.url === address)).toBe(true)
+})
+
+it('uses a saved sign-in for MCP and form tests only at the original URL', async () => {
+  const { id } = unwrap(await createUpstream({ data: { ...details, authType: 'oauth' } }))
+  const tokensEnc = await encrypt(JSON.stringify({ access_token: 'access-secret', token_type: 'bearer' }))
+  await getDb()
+    .insert(upstreamOAuth)
+    .values({ upstreamId: id, status: 'connected', tokensEnc })
+    .onConflictDoUpdate({
+      target: upstreamOAuth.upstreamId,
+      set: { status: 'connected', tokensEnc },
+    })
+  const requests = fakeUpstreams()
+  expect(unwrap(await testUpstream({ data: { id, url: 'https://other.test/mcp' } }))).toEqual({
+    ok: false,
+    reason: 'signed_out',
+  })
+  expect(requests).toHaveLength(0)
+  expect(unwrap(await testUpstream({ data: { id, url: address } }))).toMatchObject({ ok: true })
+  expect((await rpc('tools/list', {}, 'alpha')).result).toMatchObject({
+    tools: [{ name: 'search__all' }, { name: 'last' }],
+  })
+  for (const request of requests) {
+    expect(request.headers.get('Authorization')).toBe('Bearer access-secret')
+  }
 })
 
 it('merges capabilities, extensions and instructions, and passes client extensions upstream', async () => {

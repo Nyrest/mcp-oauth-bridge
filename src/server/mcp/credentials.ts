@@ -2,23 +2,13 @@ import { z } from 'zod'
 import { decrypt, encrypt } from '../crypto'
 import type { upstream } from '../db/schema'
 import type { UpstreamInput, UpstreamView } from '../types'
+import { getAccessToken, getSignIn, renewAccessToken } from '../upstream-access'
+
+export { validAddress } from './address'
 
 export type SavedUpstream = typeof upstream.$inferSelect
 type HeaderInput = NonNullable<UpstreamInput['headers']>
 type HeadersMap = Record<string, string>
-
-export function validAddress(address: string) {
-  if (!/^https?:\/\//i.test(address) || !URL.canParse(address)) {
-    return false
-  }
-  const { protocol, hostname, username, password, hash } = new URL(address)
-  return (
-    !username &&
-    !password &&
-    !hash &&
-    (protocol === 'https:' || (protocol === 'http:' && hostname === 'localhost'))
-  )
-}
 
 async function readHeaders(ciphertext?: string | null): Promise<HeadersMap | null> {
   if (!ciphertext) {
@@ -52,7 +42,7 @@ function mergeHeaders(saved: HeadersMap | null, input: HeaderInput) {
 }
 
 export async function savedCredentials(
-  input: Pick<UpstreamInput, 'token' | 'headers'>,
+  input: Pick<UpstreamInput, 'token' | 'headers' | 'authType'>,
   row?: SavedUpstream,
 ) {
   let headersEnc = row?.headersEnc ?? null
@@ -63,16 +53,29 @@ export async function savedCredentials(
     }
     headersEnc = input.headers.length ? await encrypt(JSON.stringify(headers)) : null
   }
+  const authType = input.authType ?? row?.authType ?? 'token'
   let tokenEnc = row?.tokenEnc ?? null
-  if (input.token !== undefined) {
+  if (authType === 'oauth') {
+    tokenEnc = null
+  } else if (input.token !== undefined) {
     tokenEnc = input.token ? await encrypt(input.token) : null
   }
-  return { tokenEnc, headersEnc }
+  return { authType, tokenEnc, headersEnc }
 }
 
 export async function connectionDetails(
-  row: Pick<SavedUpstream, 'url' | 'tokenEnc' | 'headersEnc'>,
+  row: Pick<SavedUpstream, 'url' | 'authType' | 'tokenEnc' | 'headersEnc'> & { id?: string },
 ) {
+  const { id, url } = row
+  if (row.authType === 'oauth') {
+    const token = id && (await getAccessToken(id, url))
+    if (!token || !id) {
+      return 'signed_out' as const
+    }
+    const headers = await readHeaders(row.headersEnc)
+    const renew = (rejected: string) => renewAccessToken(id, url, rejected)
+    return headers && { url, token, headers, renew }
+  }
   const [token, headers] = await Promise.all([
     row.tokenEnc ? decrypt(row.tokenEnc) : '',
     readHeaders(row.headersEnc),
@@ -80,13 +83,14 @@ export async function connectionDetails(
   if (token === null || headers === null) {
     return null
   }
-  return { url: row.url, token, headers }
+  return { url, token, headers }
 }
 
 export async function upstreamView(row: SavedUpstream, origin: string): Promise<UpstreamView> {
-  const [headers, token] = await Promise.all([
+  const [headers, token, signIn] = await Promise.all([
     readHeaders(row.headersEnc),
     row.tokenEnc ? decrypt(row.tokenEnc) : '',
+    row.authType === 'oauth' ? getSignIn(row.id) : null,
   ])
   return {
     id: row.id,
@@ -94,6 +98,8 @@ export async function upstreamView(row: SavedUpstream, origin: string): Promise<
     slug: row.slug,
     url: row.url,
     enabled: row.enabled,
+    authType: row.authType,
+    signIn,
     hasToken: row.tokenEnc !== null,
     tokenUnreadable: token === null || headers === null,
     headerNames: Object.keys(headers ?? {}),

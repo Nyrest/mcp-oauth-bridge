@@ -28,6 +28,10 @@ export async function deriveKeyBytes(label: 'auth' | 'upstream-tokens') {
   return new Uint8Array(bits)
 }
 
+export function randomState() {
+  return encode(crypto.getRandomValues(new Uint8Array(32)))
+}
+
 function encode(bytes: Uint8Array): string {
   let binary = ''
   for (const byte of bytes) {

@@ -2,13 +2,13 @@
 
 ## What this is
 
-Many MCP clients (ChatGPT, Claude, etc.) only connect to remote MCP servers over **OAuth**. Most MCP providers only accept a **bearer token / API key**. This app sits in between:
+MCP clients sign in to the bridge with OAuth. The owner adds upstream servers, then enters an API key, signs in with the provider, or leaves access open when the server allows it.
 
 ```
-MCP client ──OAuth──▶ Bridge (this app) ──Bearer token──▶ Upstream MCP servers
+MCP client ──OAuth──▶ Bridge (this app) ──API key, OAuth, or open access──▶ Upstream MCP servers
 ```
 
-The owner signs in once, adds upstream servers in the web UI, and every MCP client authenticates against the owner's account.
+Each client authenticates against the owner's account. Upstream sign-ins are separate.
 
 ## Tech stack
 
@@ -18,6 +18,7 @@ The owner signs in once, adds upstream servers in the web UI, and every MCP clie
 | Data fetching | TanStack Query, wired to the router with `@tanstack/react-router-ssr-query` |
 | Runtime | Cloudflare Workers via `@cloudflare/vite-plugin` |
 | Database | Cloudflare D1 (binding `DB`), Drizzle ORM + SQL migrations in `migrations/` |
+| Refresh | SQLite-backed Durable Object `UpstreamAuth` (binding `UPSTREAM_AUTH`), one per upstream |
 | Auth | Better Auth — email/password, Passkey plugin, OAuth 2.1 provider plugin for MCP |
 | UI | shadcn/ui + Tailwind CSS, `lucide-react` icons |
 | i18n | Paraglide JS (inlang) — type-safe, tree-shaken messages |
@@ -57,13 +58,14 @@ Run `typecheck`, `lint`, and `test` before finishing any task. Use `bun run test
 | Derived key | `info` label |
 | --- | --- |
 | Better Auth secret (passed via `secret` in config) | `auth` |
-| Upstream token encryption key (AES-GCM) | `upstream-tokens` |
+| Upstream credential encryption key (AES-GCM) | `upstream-tokens` |
 
 Need another key later? Add a label — never a new secret.
 
 - **Source:** Workers secret `APP_SECRET` only. Never generate it, never store it or anything derived from it in D1. Local dev reads it from `.dev.vars` (gitignored).
 - **Missing or too short (< 32 chars):** every page shows one friendly screen ("Finish setup: add your app secret in Cloudflare") with short steps. `/mcp` routes return a plain 503. Don't crash.
-- **Changing `APP_SECRET`:** the owner is signed out, and saved upstream tokens can no longer be read. Those servers show "Re-enter token" in the UI; nothing is deleted.
+- **Changing `APP_SECRET`** signs out the owner. Show "Re-enter token" for unreadable static tokens and `expired` for unreadable OAuth records. Stop renewal and keep the data.
+- Encrypt upstream headers, client details, tokens and pending sign-in data (including the PKCE verifier) with `encrypt()`. Never log secrets or upstream response bodies. Views expose only owner-entered client IDs and presence flags for credentials.
 
 ### Single owner
 - On first visit, if no user exists → show **Create your account** setup screen. Everything else redirects there.
@@ -77,7 +79,8 @@ Need another key later? Add a label — never a new secret.
 | `/mcp/{slug}` | Direct entry for one upstream. Names pass through unchanged. |
 
 - **All entries require OAuth** (Authorization Code + PKCE, dynamic client registration, `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource` metadata). Tokens are issued for the owner's account.
-- Transport to clients: Streamable HTTP. Transport to upstreams: Streamable HTTP, with SSE fallback; send `Authorization: Bearer <token>` (plus any custom headers the owner set).
+- Use Streamable HTTP with clients and upstreams, with SSE fallback for upstreams. Send saved headers and the static or OAuth bearer token. OAuth overrides custom Authorization. Read usable tokens from D1, ask the object to renew within 30 seconds of expiry, and renew and replay once on HTTP 401.
+- For both `/mcp` and **Test connection**, allow 15 seconds total for token lookup, renewal and connection including SSE fallback. Let the object finish renewal and save the result after a timeout. Skip unavailable servers and report `unreachable` if still connected but unable to get a token, or `signed_out` for a lost sign-in.
 - **Merging (2+ upstreams on `/mcp`):** combine tools, prompts, resources, and resource templates into one server.
   - Tools and prompts: `{slug}__{name}`.
   - Resources: rewrite URIs to a bridge-owned form that encodes the slug, and map back on read.
@@ -89,7 +92,12 @@ Need another key later? Add a label — never a new secret.
 - Slugs: lowercase `a-z0-9-`, unique, not reserved (`api`, `auth`, `oauth`, `settings`, ...). Changing a slug warns that connected clients must reconnect.
 
 ### Upstream management (web UI)
-- Add / edit / remove / enable / disable an upstream: name, slug, URL, token, optional headers.
+- Add / edit / remove / enable / disable an upstream with a name, slug, URL, access method and optional headers.
+- Probe without credentials and discover OAuth using the MCP SDK. Require HTTPS except HTTP on localhost. Limit each OAuth request to 10 seconds and 256 KiB.
+- Prefer owner-entered client details, then the public `/oauth/client-metadata.json` document, then a matching saved registration or new dynamic registration. Bind credentials to the issuer. Use PKCE S256, a single-use ten-minute state, the same owner session and issuer checks at `/api/servers/callback`.
+- Request JSON for code exchange and refresh. Check for OAuth errors even on HTTP 200. Treat `invalid_grant`, `invalid_client`, `unauthorized_client`, `bad_refresh_token` and `incorrect_client_credentials` as permanent unless HTTP status indicates a transient failure (408, 429 or 5xx).
+- D1 owns OAuth state. Queue mutations in `UPSTREAM_AUTH.idFromName(upstream.id)`. Run migrations before RPCs and alarms. Keep only the upstream identity and alarm in the object. Refresh disabled servers too, retry transient failures with backoff, and expire revoked grants. If a token is unusable, retry on demand once 30 seconds have passed since the last failed attempt. Reset backoff on success.
+- A URL or client change signs the server out. A new URL drops dynamic registration and keeps the issuer binding on manual details. If the issuer changes, return `app_details_needed` before using a saved secret. Public clients can rebind. A different client ID or any non-empty secret entry (even the same value) clears the binding. Switching methods clears the previous credentials. Never use a saved sign-in to test a different address.
 - **Test connection** button shows whether it works and what it offers (tool count etc.).
 - Tokens are encrypted with AES-GCM (Web Crypto, random 12-byte IV per value) using the key described in *Secrets and encryption*. They're never sent back to the browser after saving — show a masked value only.
 
@@ -176,4 +184,4 @@ wrangler.jsonc
 - TypeScript strict. No `as unknown as T`.
 - Small, focused changes; don't refactor unrelated code.
 - Add a migration for every schema change; never edit an applied migration.
-- Tests for merge/prefix routing, slug validation, the single-owner guard, key derivation, and the missing-secret screen.
+- Tests for merge/prefix routing, slug validation, the single-owner guard, key derivation, the missing-secret screen, upstream discovery and registration, callback validation, concurrent renewal, alarms, 401 replay, credential isolation, and migration of existing servers.

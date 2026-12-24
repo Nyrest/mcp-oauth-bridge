@@ -401,7 +401,12 @@ button[data-variant][data-size] {
   border: 2px solid var(--ink);
   color: var(--ink);
 }
-.chip:is([data-status='ok'], [data-status='error'], [data-status='token']) {
+.chip:is(
+  [data-status='ok'],
+  [data-status='error'],
+  [data-status='token'],
+  [data-status='signin']
+) {
   color: var(--on-signal);
   border-color: var(--on-signal);
   background: var(--signal);
@@ -409,7 +414,7 @@ button[data-variant][data-size] {
 .chip[data-status='error'] {
   background: var(--fault);
 }
-.chip[data-status='token'] {
+.chip:is([data-status='token'], [data-status='signin']) {
   background: var(--warn);
 }
 .chip[data-status='off'] {
@@ -532,6 +537,17 @@ button[data-variant][data-size] {
   line-height: 1.25;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.access-choice {
+  height: auto;
+  min-height: 44px;
+  padding-block: 8px;
+  border: 2px solid var(--frame);
+  white-space: normal;
+}
+.access-choice[data-state='on'] {
+  background: var(--signal);
+  color: var(--on-signal);
 }
 .theme-tile[data-state='on'] {
   border-color: var(--ink);

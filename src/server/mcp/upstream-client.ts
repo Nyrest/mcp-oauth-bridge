@@ -10,8 +10,19 @@ import type { ClientCapabilities } from '@modelcontextprotocol/sdk/types.js'
 import { ZodError } from 'zod'
 import type { TestResult } from '../types'
 
-type Connection = { url: string; token: string; headers: Record<string, string> }
+type Connection = {
+  url: string
+  token: string
+  headers: Record<string, string>
+  renew?: (rejected: string) => Promise<string | null>
+}
+type ConnectionInput = Connection | Promise<Connection | 'signed_out' | null>
+type StreamFailure = (reason: 'signed_out' | 'unreachable') => void
 type Failure = Extract<TestResult, { ok: false }>['reason']
+
+class SignedOutError extends Error {}
+export class OAuthUnavailableError extends Error {}
+export class UnreadableCredentialsError extends Error {}
 
 export const implementation = { name: 'MCP Bridge', version: '1.0.0' }
 export const operation = { timeout: 15_000 }
@@ -23,6 +34,15 @@ export const longOperation = {
 }
 
 export function failureReason(error: unknown): Failure {
+  if (error instanceof SignedOutError) {
+    return 'signed_out'
+  }
+  if (error instanceof OAuthUnavailableError) {
+    return 'unreachable'
+  }
+  if (error instanceof UnreadableCredentialsError) {
+    return 'unauthorized'
+  }
   if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) {
     return 'timeout'
   }
@@ -50,12 +70,59 @@ export function failureReason(error: unknown): Failure {
   return 'unknown'
 }
 
+// Both SDK transports send JSON strings (or no body), so the same request
+// can be replayed once. Keep the new token for later messages and GET streams.
+function oauthFetch(
+  token: string,
+  renew: NonNullable<Connection['renew']>,
+  onStreamFailure?: StreamFailure,
+): FetchLike {
+  return async (url, init) => {
+    const send = (accessToken: string) => {
+      const headers = new Headers(init?.headers)
+      headers.set('Authorization', `Bearer ${accessToken}`)
+      return fetch(url, { ...init, headers })
+    }
+    const sentToken = token
+    const response = await send(sentToken)
+    if (response.status !== 401) {
+      return response
+    }
+    await response.body?.cancel()
+    let replacement: string | null
+    try {
+      replacement = await renew(sentToken)
+    } catch (error) {
+      if (init?.method !== 'POST' && error instanceof OAuthUnavailableError) {
+        onStreamFailure?.('unreachable')
+        return new Response(null, { status: 503 })
+      }
+      throw error
+    }
+    if (replacement) {
+      token = replacement
+      const retry = await send(replacement)
+      if (retry.status !== 401) {
+        return retry
+      }
+      await retry.body?.cancel()
+    }
+    // EventSource needs an HTTP status to distinguish a failed sign-in from
+    // a transient disconnect. It discards the cause of a rejected fetch.
+    if (init?.method !== 'POST') {
+      onStreamFailure?.('signed_out')
+      return new Response(null, { status: 401 })
+    }
+    throw new SignedOutError()
+  }
+}
+
 // The SDK parses JSON messages in memory. Bound the aggregate bytes across pages,
 // including chunked responses and SSE, before handing streams to the SDK.
-function boundedFetch(): FetchLike {
+function boundedFetch(send: FetchLike): FetchLike {
   let remaining = 8 * 1024 * 1024
   return async (url, init) => {
-    const response = await fetch(url, init)
+    const response = await send(url, init)
     if (init?.method === 'POST' && (response.status === 401 || response.status === 403)) {
       await response.body?.cancel()
       throw new StreamableHTTPError(response.status, 'Unauthorized')
@@ -91,16 +158,13 @@ function boundedFetch(): FetchLike {
 /** Extensions the downstream client declared (e.g. MCP Apps), passed on so upstreams can offer them. */
 export type ClientExtensions = NonNullable<ClientCapabilities['extensions']>
 
-export async function connectUpstream(connection: Connection, extensions?: ClientExtensions) {
-  const url = new URL(connection.url)
-  const headers = new Headers(connection.headers)
-  if (connection.token) {
-    headers.set('Authorization', `Bearer ${connection.token}`)
-  }
-  const options = { requestInit: { headers }, fetch: boundedFetch() }
-
-  // Client.connect's own timeout excludes waiting for the SSE endpoint event
-  // and the initialized notification. Use one deadline across both attempts.
+export async function connectUpstream(
+  input: ConnectionInput,
+  extensions?: ClientExtensions,
+  onStreamFailure?: StreamFailure,
+) {
+  // One deadline for credentials, initialization and any SSE fallback. A late
+  // renewal can still finish in the object, without opening a late connection.
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -108,6 +172,36 @@ export async function connectUpstream(connection: Connection, extensions?: Clien
       operation.timeout,
     )
   })
+  try {
+    const connection = await Promise.race([input, deadline])
+    if (connection === 'signed_out') {
+      throw new SignedOutError()
+    }
+    if (!connection) {
+      throw new UnreadableCredentialsError()
+    }
+    return await initialize(connection, deadline, extensions, onStreamFailure)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function initialize(
+  connection: Connection,
+  deadline: Promise<never>,
+  extensions?: ClientExtensions,
+  onStreamFailure?: StreamFailure,
+) {
+  const url = new URL(connection.url)
+  const headers = new Headers(connection.headers)
+  if (connection.token && !connection.renew) {
+    headers.set('Authorization', `Bearer ${connection.token}`)
+  }
+  const send = connection.renew
+    ? oauthFetch(connection.token, connection.renew, onStreamFailure)
+    : fetch
+  const options = { requestInit: { headers }, fetch: boundedFetch(send) }
+
   async function open(transport: StreamableHTTPClientTransport | SSEClientTransport) {
     const client = new Client(implementation, {
       capabilities: extensions ? { extensions } : {},
@@ -117,31 +211,31 @@ export async function connectUpstream(connection: Connection, extensions?: Clien
       return client
     } catch (error) {
       await client.close()
+      if (connection.renew && error instanceof SseError && error.code === 401) {
+        throw new SignedOutError()
+      }
       throw error
     }
   }
   try {
+    return await open(new StreamableHTTPClientTransport(url, options))
+  } catch (error) {
+    const reason = failureReason(error)
+    if (reason === 'timeout' || reason === 'signed_out' || error instanceof OAuthUnavailableError) {
+      throw error
+    }
     try {
-      return await open(new StreamableHTTPClientTransport(url, options))
-    } catch (error) {
-      const reason = failureReason(error)
-      if (reason === 'timeout') {
-        throw error
-      }
-      try {
-        return await open(new SSEClientTransport(url, options))
-      } catch (fallbackError) {
-        if (failureReason(fallbackError) === 'unauthorized') {
-          throw fallbackError
-        }
-        if (reason === 'unauthorized' || reason === 'unreachable') {
-          throw error
-        }
+      return await open(new SSEClientTransport(url, options))
+    } catch (fallbackError) {
+      const fallbackReason = failureReason(fallbackError)
+      if (fallbackReason === 'signed_out' || fallbackReason === 'unauthorized') {
         throw fallbackError
       }
+      if (reason === 'unauthorized' || reason === 'unreachable') {
+        throw error
+      }
+      throw fallbackError
     }
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -203,7 +297,7 @@ export function templates(client: Client) {
   })
 }
 
-export async function checkConnection(connection: Connection): Promise<TestResult> {
+export async function checkConnection(connection: ConnectionInput): Promise<TestResult> {
   let client: Client | undefined
   try {
     client = await connectUpstream(connection)

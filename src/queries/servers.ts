@@ -1,12 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import * as m from '@/paraglide/messages.js'
-import { setUpstreamEnabled, testUpstream } from '@/server/fns/upstreams'
+import {
+  detectUpstream,
+  setUpstreamEnabled,
+  startUpstreamSignIn,
+  testUpstream,
+} from '@/server/fns/upstreams'
 import type { UpstreamInput, UpstreamView } from '@/server/types'
 import {
   appKeys,
   consentKeys,
   message,
+  RequestError,
   testMessage,
   unwrap,
   upstreamKeys,
@@ -55,6 +61,34 @@ export function useToggle(server: UpstreamView) {
       if (client.isMutating({ mutationKey }) === 1) {
         await refresh()
       }
+    },
+  })
+}
+
+/** Asks a server how it lets clients in. The mutation variable is the address that was checked. */
+export function useDetectAccess() {
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async (url: string) => unwrap(await detectUpstream({ data: { url } })),
+  })
+}
+
+/** Leaves the app for the server's own sign-in page. It returns to `/?signin=...`. */
+export function useServerSignIn(server: UpstreamView, needsAppDetails: () => void) {
+  const refresh = useRefreshServers()
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async () => unwrap(await startUpstreamSignIn({ data: { id: server.id } })),
+    onSuccess: ({ url }) => {
+      toast.message(m.servers_sign_in_opening())
+      window.location.assign(url)
+    },
+    onError: async (error) => {
+      toast.error(message(error))
+      if (error instanceof RequestError && error.code === 'app_details_needed') {
+        needsAppDetails()
+      }
+      await refresh()
     },
   })
 }

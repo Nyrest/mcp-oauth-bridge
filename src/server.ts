@@ -2,6 +2,8 @@ import handler from '@tanstack/react-start/server-entry'
 import { paraglideMiddleware } from './paraglide/server.js'
 import { ensureMigrated } from './server/db/migrate'
 
+export { UpstreamAuth } from './server/upstream-auth'
+
 export default {
   async fetch(request: Request, env: Env) {
     await ensureMigrated(env.DB)

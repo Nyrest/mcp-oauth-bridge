@@ -1,8 +1,9 @@
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Check, Copy, Ellipsis, Pencil, Plus, Trash2, Unplug } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Check, Copy, Ellipsis, LogIn, Pencil, Plus, Trash2, Unplug } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 import {
   Confirm,
   ErrorScreen,
@@ -12,6 +13,7 @@ import {
   Spinner,
 } from '@/components/common'
 import { ServerForm } from '@/components/server-form'
+import type { FormFocus } from '@/components/server-form'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -24,11 +26,23 @@ import { SignalCard, Readout, StatusChip, statusOf, useCopy } from '@/components
 import { Switch } from '@/components/ui/switch'
 import * as m from '@/paraglide/messages.js'
 import { unwrap, upstreamQuery } from '@/queries/bridge'
-import { useRefreshServers, useTestServer, useToggle } from '@/queries/servers'
+import {
+  useRefreshServers,
+  useServerSignIn,
+  useTestServer,
+  useToggle,
+} from '@/queries/servers'
 import { deleteUpstream } from '@/server/fns/upstreams'
 import type { UpstreamView } from '@/server/types'
 
+// Set by the server when the owner comes back from a server's own sign-in page.
+const signInReturn = z.object({
+  signin: z.enum(['done', 'canceled', 'failed']).optional().catch(undefined),
+  server: z.string().optional().catch(undefined),
+})
+
 export const Route = createFileRoute('/')({
+  validateSearch: signInReturn,
   loader: async ({ context }) => {
     if (context.status.signedIn) {
       await context.queryClient.ensureQueryData(upstreamQuery)
@@ -45,7 +59,7 @@ function ServerModule({
   index,
 }: {
   server: UpstreamView
-  edit: (opener: HTMLButtonElement | null, token?: boolean) => void
+  edit: (opener: HTMLButtonElement | null, focus?: FormFocus) => void
   index: number
 }) {
   const { copy, copied } = useCopy()
@@ -54,6 +68,7 @@ function ServerModule({
   const refresh = useRefreshServers()
   const toggle = useToggle(server)
   const test = useTestServer(() => ({ id: server.id }))
+  const signIn = useServerSignIn(server, () => edit(menuTrigger.current, 'app'))
   const remove = useMutation({
     mutationFn: async () => unwrap(await deleteUpstream({ data: { id: server.id } })),
     onSuccess: async () => {
@@ -89,7 +104,7 @@ function ServerModule({
                 className="relative z-10"
                 variant="ghost"
                 size="icon"
-                disabled={test.isPending}
+                disabled={test.isPending || signIn.isPending}
                 aria-label={m.common_actions({ name: server.name })}
               >
                 {test.isPending ? <Spinner /> : <Ellipsis />}
@@ -100,10 +115,20 @@ function ServerModule({
                 <Pencil />
                 {m.servers_edit()}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => test.mutate()}>
-                <Unplug />
-                {m.servers_test()}
-              </DropdownMenuItem>
+              {server.signIn && (
+                <DropdownMenuItem onSelect={() => signIn.mutate()}>
+                  <LogIn />
+                  {server.signIn.state === 'signed_out'
+                    ? m.server_form_access_sign_in()
+                    : m.servers_sign_in_again()}
+                </DropdownMenuItem>
+              )}
+              {status !== 'signin' && (
+                <DropdownMenuItem onSelect={() => test.mutate()}>
+                  <Unplug />
+                  {m.servers_test()}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 onSelect={(e) => {
                   e.preventDefault()
@@ -143,9 +168,20 @@ function ServerModule({
           <Button
             className="relative z-10 bg-warn px-2 text-on-signal"
             variant="ghost"
-            onClick={(event) => edit(event.currentTarget, true)}
+            onClick={(event) => edit(event.currentTarget, 'token')}
           >
             {m.servers_reenter()}
+          </Button>
+        ) : status === 'signin' ? (
+          <Button
+            className="relative z-10 bg-warn px-2 text-on-signal"
+            variant="ghost"
+            disabled={signIn.isPending}
+            aria-busy={signIn.isPending}
+            onClick={() => signIn.mutate()}
+          >
+            {signIn.isPending && <Spinner />}
+            {m.servers_sign_in_action()}
           </Button>
         ) : status === 'unknown' ||
           status === 'error' ||
@@ -177,13 +213,45 @@ function ServerModule({
   )
 }
 
+/** Tells the owner how signing in to a server went, then checks the connection. */
+function useSignInReturn(servers: UpstreamView[]) {
+  const { signin, server: id } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const { mutate: check } = useTestServer(() => ({ id: id ?? '' }))
+  const handled = useRef(false)
+  useEffect(() => {
+    if (!signin) {
+      handled.current = false
+      return
+    }
+    if (handled.current) {
+      return
+    }
+    handled.current = true
+    // The toaster mounts after this page on a fresh load.
+    setTimeout(() => {
+      const server = servers.find((row) => row.id === id)
+      if (signin === 'done' && server) {
+        toast.success(m.servers_sign_in_done({ name: server.name }))
+        check(server.id)
+      } else if (signin === 'canceled') {
+        toast.message(m.servers_sign_in_canceled())
+      } else if (signin === 'failed') {
+        toast.error(m.servers_sign_in_failed())
+      }
+      void navigate({ search: {}, replace: true })
+    })
+  }, [signin, id, servers, check, navigate])
+}
+
 function Servers() {
   const { status } = Route.useRouteContext()
   const { data: servers } = useSuspenseQuery(upstreamQuery)
+  useSignInReturn(servers)
   const [editing, setEditing] = useState<{
     opener: HTMLButtonElement | null
     server?: UpstreamView
-    token?: boolean
+    focus?: FormFocus
   } | null>(null)
   const add = (
     <Button
@@ -206,7 +274,7 @@ function Servers() {
             key={server.id}
             server={server}
             index={index}
-            edit={(opener, token) => setEditing({ opener, server, token })}
+            edit={(opener, focus) => setEditing({ opener, server, focus })}
           />
         ))}
         {servers.length ? (
@@ -230,7 +298,7 @@ function Servers() {
       {editing && (
         <ServerForm
           server={editing.server}
-          focusToken={editing.token}
+          focus={editing.focus}
           opener={editing.opener}
           origin={status.origin}
           close={() => setEditing(null)}

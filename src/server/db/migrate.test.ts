@@ -8,15 +8,27 @@ it('creates the schema on an empty database and is safe to run again', async () 
     const { DB } = proxy.env
     expect(bundledMigrations.length).toBeGreaterThan(0)
 
+    await applyMigrations(DB, bundledMigrations.slice(0, 1))
+    await DB.prepare(
+      "INSERT INTO upstream (id, name, slug, url, token_enc, created_at, updated_at) VALUES ('old', 'Old', 'old', 'https://old.test', 'ciphertext', 1, 1)",
+    ).run()
     await applyMigrations(DB, bundledMigrations)
+    expect(
+      await DB.prepare("SELECT auth_type, token_enc FROM upstream WHERE id = 'old'").first(),
+    ).toEqual({ auth_type: 'token', token_enc: 'ciphertext' })
     await applyMigrations(DB, bundledMigrations)
-    await Promise.all([applyMigrations(DB, bundledMigrations), applyMigrations(DB, bundledMigrations)])
+    await Promise.all([
+      applyMigrations(DB, bundledMigrations),
+      applyMigrations(DB, bundledMigrations),
+    ])
 
     const tables = await DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{
       name: string
     }>()
     const names = tables.results.map((row) => row.name)
-    expect(names).toEqual(expect.arrayContaining(['user', 'upstream', 'd1_migrations']))
+    expect(names).toEqual(
+      expect.arrayContaining(['user', 'upstream', 'upstream_oauth', 'd1_migrations']),
+    )
 
     const applied = await DB.prepare('SELECT name FROM d1_migrations').all<{ name: string }>()
     expect(applied.results.map((row) => row.name)).toEqual(bundledMigrations.map((m) => m.name))

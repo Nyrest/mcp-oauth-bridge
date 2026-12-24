@@ -14,7 +14,7 @@ import {
 } from './connection-state'
 import { connectionDetails } from './credentials'
 import { slugError } from './naming'
-import { connectUpstream, failureReason } from './upstream-client'
+import { connectUpstream, failureReason, UnreadableCredentialsError } from './upstream-client'
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024
 // Event streams end after this long; MCP clients reopen them on their own.
@@ -129,19 +129,22 @@ export async function handleMcp(request: Request, slug?: string) {
 
   const attempts = await Promise.allSettled(
     rows.map(async (row) => {
-      const details = await connectionDetails(row)
-      if (!details) {
-        logFailure(row.slug, 'connect', 'unreadable_credentials')
-        return null
-      }
-      return { slug: row.slug, client: await connectUpstream(details, extensions) }
+      // Event streams can lose authorization after connect has already resolved.
+      const client = await connectUpstream(connectionDetails(row), extensions, (reason) => {
+        logFailure(row.slug, 'events', reason)
+      })
+      return { slug: row.slug, client }
     }),
   )
   const sources = attempts.flatMap((attempt, index) => {
     if (attempt.status === 'fulfilled') {
-      return attempt.value ? [attempt.value] : []
+      return [attempt.value]
     }
-    logFailure(rows[index].slug, 'connect', failureReason(attempt.reason))
+    const reason =
+      attempt.reason instanceof UnreadableCredentialsError
+        ? 'unreadable_credentials'
+        : failureReason(attempt.reason)
+    logFailure(rows[index].slug, 'connect', reason)
     return []
   })
 

@@ -5,7 +5,15 @@
   "compatibility_date": "2026-12-16",
   "compatibility_flags": ["nodejs_compat"],
   "secrets": { "required": ["APP_SECRET"] },
-  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "traces": { "enabled": true }
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "UPSTREAM_AUTH", "class_name": "UpstreamAuth" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UpstreamAuth"] }],
   "d1_databases": [
     {
       "binding": "DB",

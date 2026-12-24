@@ -1,12 +1,18 @@
 # MCP Bridge
 
-![MCP Bridge: OAuth in, API key out. Connect OAuth-only MCP clients to servers that take an API key.](docs/social-preview.png)
+![MCP Bridge connects MCP clients to upstream servers.](docs/social-preview.png)
 
-Connect OAuth-based MCP clients to servers that use API keys or bearer tokens. The bridge runs on Cloudflare Workers and stores encrypted server credentials in D1.
+Connect your MCP clients to servers that use an API key, a bearer token, or sign-in. The bridge runs on Cloudflare Workers and stores encrypted server credentials in D1.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Nyrest/mcp-oauth-bridge)
 
 Cloudflare asks for `APP_SECRET` during deployment. Use a random value of at least 32 characters, such as the output of `openssl rand -base64 32`. Keep it safe. Changing it signs you out and requires re-entering saved credentials.
+
+## Sign in to a server
+
+Enter the server address. If it supports sign-in, choose **Save and sign in**. Approve access on the provider’s site. The bridge renews access automatically when the provider allows it.
+
+If the provider asks you to register an app, copy the return link shown in the bridge (for example, `https://your-bridge.example/api/servers/callback`). Paste it into the provider’s redirect URL field, then enter the client ID and any client secret in the bridge.
 
 ## Local development
 

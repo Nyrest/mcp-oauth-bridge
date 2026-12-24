@@ -1,5 +1,7 @@
 import { relations, sql } from 'drizzle-orm'
 import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { OAuthServer } from '../mcp/oauth-client'
+import type { AuthType, UpstreamSignIn } from '../types'
 
 export const user = sqliteTable(
   'user',
@@ -433,6 +435,7 @@ export const upstream = sqliteTable('upstream', {
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   url: text('url').notNull(),
+  authType: text('auth_type').$type<AuthType>().notNull().default('token'),
   tokenEnc: text('token_enc'),
   headersEnc: text('headers_enc'),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
@@ -449,6 +452,20 @@ export const upstream = sqliteTable('upstream', {
   updatedAt: integer('updated_at')
     .notNull()
     .$onUpdate(() => Date.now()),
+})
+
+export const upstreamOAuth = sqliteTable('upstream_oauth', {
+  upstreamId: text('upstream_id')
+    .primaryKey()
+    .references(() => upstream.id, { onDelete: 'cascade' }),
+  status: text('status').$type<UpstreamSignIn['state']>().notNull().default('signed_out'),
+  clientEnc: text('client_enc'),
+  tokensEnc: text('tokens_enc'),
+  pendingEnc: text('pending_enc'),
+  server: text('server', { mode: 'json' }).$type<OAuthServer>(),
+  expiresAt: integer('expires_at'),
+  retries: integer('retries').notNull().default(0),
+  updatedAt: integer('updated_at').notNull().$onUpdate(() => Date.now()),
 })
 
 export const clientSelection = sqliteTable('client_selection', {

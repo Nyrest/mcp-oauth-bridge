@@ -61,6 +61,9 @@ export function statusOf(server: UpstreamView) {
   if (server.tokenUnreadable) {
     return 'token'
   }
+  if (server.signIn && server.signIn.state !== 'connected') {
+    return 'signin'
+  }
   return server.status
 }
 const statusLabels = {
@@ -69,6 +72,7 @@ const statusLabels = {
   unknown: m.servers_unchecked,
   off: m.servers_off,
   token: m.servers_needs_token,
+  signin: m.servers_needs_sign_in,
 }
 export function StatusChip({ server }: { server: UpstreamView }) {
   const status = statusOf(server)
@@ -80,14 +84,18 @@ export function StatusChip({ server }: { server: UpstreamView }) {
 }
 
 function summary(servers: UpstreamView[]) {
-  const totals = { ok: 0, off: 0, unknown: 0, error: 0, token: 0 }
+  const totals = { ok: 0, off: 0, unknown: 0, error: 0, token: 0, signin: 0 }
   for (const server of servers) {
     totals[statusOf(server)]++
   }
   return [
     { status: 'ok', count: totals.ok, label: m.servers_live_count },
     { status: 'off', count: totals.off, label: m.servers_off_count },
-    { status: 'token', count: totals.token + totals.error, label: m.servers_attention_count },
+    {
+      status: 'token',
+      count: totals.token + totals.signin + totals.error,
+      label: m.servers_attention_count,
+    },
     { status: 'unknown', count: totals.unknown, label: m.servers_unchecked_count },
   ].flatMap(({ status, count, label }) => (count ? [{ status, text: label({ count }) }] : []))
 }
@@ -98,6 +106,7 @@ const strokes = {
   error: { color: 'var(--fault)', dash: '7 5', width: 2 },
   unknown: { color: 'var(--muted-ink)', dash: undefined, width: 1.5 },
   token: { color: 'var(--warn)', dash: '7 5', width: 2 },
+  signin: { color: 'var(--warn)', dash: '7 5', width: 2 },
 }
 function SignalMap({ servers, description }: { servers: UpstreamView[]; description: string }) {
   const nodes = servers.slice(0, 6)

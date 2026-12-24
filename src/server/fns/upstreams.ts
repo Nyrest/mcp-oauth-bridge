@@ -1,15 +1,17 @@
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db'
-import { clientSelection, upstream } from '../db/schema'
+import { upstream } from '../db/schema'
 import { connectionDetails, savedCredentials, upstreamView, validAddress } from '../mcp/credentials'
 import type { SavedUpstream } from '../mcp/credentials'
+import { detectSignIn } from '../mcp/oauth-client'
+import { upstreamAuth } from '../upstream-access'
 import { slugError } from '../mcp/naming'
 import { checkConnection } from '../mcp/upstream-client'
 import { requireOwner } from '../middleware'
-import type { Result, TestResult, UpstreamInput, UpstreamView } from '../types'
+import type { Result, SignInSupport, TestResult, UpstreamInput, UpstreamView } from '../types'
 
 const byId = z.object({ id: z.string().min(1) })
 const fieldValue = z.string().regex(/^[\t\u0020-\u007e\u0080-\u00ff]*$/)
@@ -17,6 +19,8 @@ const input = z.object({
   name: z.string().trim().min(1),
   slug: z.string(),
   url: z.string().trim(),
+  authType: z.enum(['token', 'oauth']).optional(),
+  client: z.object({ id: z.string().trim().min(1), secret: z.string().optional() }).nullish(),
   token: fieldValue.optional(),
   headers: z
     .array(
@@ -59,7 +63,7 @@ async function save(data: (UpstreamInput & { id?: string }) | null): Promise<Res
   if (!data) {
     return { ok: false, code: 'invalid_input' }
   }
-  const { name, slug, url, id } = data
+  const { slug, url, id } = data
   const code = slugError(slug)
   if (code) {
     return { ok: false, code }
@@ -67,35 +71,38 @@ async function save(data: (UpstreamInput & { id?: string }) | null): Promise<Res
   if (!validAddress(url)) {
     return { ok: false, code: 'invalid_url' }
   }
-  const previous = id ? await byIdentifier(id) : undefined
-  if (id && !previous) {
-    return { ok: false, code: 'not_found' }
+  const key = id ?? crypto.randomUUID()
+  const result = await upstreamAuth(key).save(data, !id)
+  if (!result.ok) {
+    return result
   }
-  const credentials = await savedCredentials(data, previous)
-  if (!credentials) {
-    return { ok: false, code: 'invalid_input' }
-  }
-  const values = { name, slug, url, ...credentials }
-  const db = getDb()
-  try {
-    const [row] = id
-      ? await db.update(upstream).set(values).where(eq(upstream.id, id)).returning()
-      : await db.insert(upstream).values(values).returning()
-    if (!row) {
-      return { ok: false, code: 'not_found' }
-    }
-    return { ok: true, data: await view(row) }
-  } catch (error) {
-    // D1 reports unique constraint violations through the Drizzle query error's cause.
-    if (
-      error instanceof Error &&
-      String(error.cause).includes('UNIQUE constraint failed: upstream.slug')
-    ) {
-      return { ok: false, code: 'slug_taken' }
-    }
-    throw error
-  }
+  const row = await byIdentifier(key)
+  return row ? { ok: true, data: await view(row) } : { ok: false, code: 'not_found' }
 }
+
+export const detectUpstream = createServerFn({ method: 'POST' })
+  .middleware([requireOwner])
+  .validator(validate(input.pick({ url: true })))
+  .handler(async ({ data }): Promise<Result<SignInSupport>> => {
+    if (!data || !validAddress(data.url)) {
+      return { ok: false, code: 'invalid_url' }
+    }
+    return { ok: true, data: await detectSignIn(data.url, new URL(getRequest().url).origin) }
+  })
+
+export const startUpstreamSignIn = createServerFn({ method: 'POST' })
+  .middleware([requireOwner])
+  .validator(validate(byId))
+  .handler(async ({ data, context }): Promise<Result<{ url: string }>> => {
+    if (!data) {
+      return { ok: false, code: 'invalid_input' }
+    }
+    try {
+      return await upstreamAuth(data.id).start(new URL(getRequest().url).origin, context.session.id)
+    } catch {
+      return { ok: false, code: 'sign_in_unavailable' }
+    }
+  })
 
 export const createUpstream = createServerFn({ method: 'POST' })
   .middleware([requireOwner])
@@ -114,18 +121,7 @@ export const deleteUpstream = createServerFn({ method: 'POST' })
     if (!data) {
       return { ok: false, code: 'invalid_input' }
     }
-    const db = getDb()
-    const ids = clientSelection.upstreamIds
-    const [deleted] = await db.batch([
-      db.delete(upstream).where(eq(upstream.id, data.id)).returning({ id: upstream.id }),
-      db
-        .update(clientSelection)
-        .set({
-          upstreamIds: sql`(SELECT json_group_array(value) FROM json_each(${ids}) WHERE value <> ${data.id})`,
-        })
-        .where(sql`EXISTS (SELECT 1 FROM json_each(${ids}) WHERE value = ${data.id})`),
-    ])
-    return deleted.length ? { ok: true, data: null } : { ok: false, code: 'not_found' }
+    return upstreamAuth(data.id).clear()
   })
 
 export const setUpstreamEnabled = createServerFn({ method: 'POST' })
@@ -162,10 +158,7 @@ export const testUpstream = createServerFn({ method: 'POST' })
     if (!credentials) {
       return { ok: false, code: 'invalid_input' }
     }
-    const details = await connectionDetails({ ...credentials, url })
-    const result: TestResult = details
-      ? await checkConnection(details)
-      : { ok: false, reason: 'unauthorized' }
+    const result = await checkConnection(connectionDetails({ ...credentials, id: row?.id, url }))
     if (row) {
       await getDb()
         .update(upstream)
