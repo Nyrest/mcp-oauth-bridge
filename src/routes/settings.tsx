@@ -12,6 +12,7 @@ import {
   PageHeader,
   PendingButton,
 } from '@/components/common'
+import { CallLogSettings } from '@/components/call-settings'
 import { usePasswordCheck } from '@/components/password'
 import { LanguagePicker, ThemePicker } from '@/components/preferences'
 import { Button } from '@/components/ui/button'
@@ -27,11 +28,16 @@ import { authClient } from '@/lib/auth-client'
 import * as m from '@/paraglide/messages.js'
 import { getLocale } from '@/paraglide/runtime.js'
 import { accountKeys, passkeysQuery, profileQuery } from '@/queries/account'
+import { callSettingsQuery, callUsageQuery } from '@/queries/calls'
 
 export const Route = createFileRoute('/settings')({
   loader: async ({ context }) => {
     if (context.status.signedIn) {
-      await context.queryClient.ensureQueryData(passkeysQuery)
+      await Promise.all([
+        context.queryClient.ensureQueryData(passkeysQuery),
+        context.queryClient.ensureQueryData(callSettingsQuery),
+        context.queryClient.ensureQueryData(callUsageQuery),
+      ])
     }
   },
   component: Settings,
@@ -330,6 +336,7 @@ const sections = [
   ['profile', m.settings_profile],
   ['password', m.common_password],
   ['passkeys', m.settings_passkeys],
+  ['activity', m.nav_activity],
   ['appearance', m.settings_appearance],
 ] as const
 function SettingsIndex() {
@@ -377,7 +384,7 @@ function SettingsIndex() {
 function Settings() {
   return (
     <>
-      <PageHeader number="03" title={m.nav_settings()} description={m.settings_description()} />
+      <PageHeader number="04" title={m.nav_settings()} description={m.settings_description()} />
       <div className="grid gap-6 lg:grid-cols-[1fr_3fr]">
         <SettingsIndex />
         <div className="min-w-0 space-y-6 [&>section]:scroll-mt-24">
@@ -389,6 +396,11 @@ function Settings() {
           </section>
           <section id="passkeys">
             <Passkeys />
+          </section>
+          <section id="activity">
+            <Section title={m.nav_activity()} description={m.call_log_help()}>
+              <CallLogSettings />
+            </Section>
           </section>
           <section id="appearance">
             <Section title={m.settings_appearance()}>

@@ -1,38 +1,16 @@
-import { useMutation, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { Check, Copy, Ellipsis, LogIn, Pencil, Plus, Trash2, Unplug } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
-import {
-  Confirm,
-  ErrorScreen,
-  LoadingModules,
-  PageHeader,
-  showError,
-  Spinner,
-} from '@/components/common'
-import { ServerForm } from '@/components/server-form'
-import type { FormFocus } from '@/components/server-form'
+import { ErrorScreen, LoadingModules, PageHeader, Spinner } from '@/components/common'
+import { ServerMenu, ServerSwitch, SignInButton, TokenButton } from '@/components/server-actions'
+import { SignalCard, Readout, StatusChip, statusOf } from '@/components/signal'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { SignalCard, Readout, StatusChip, statusOf, useCopy } from '@/components/signal'
-import { Switch } from '@/components/ui/switch'
 import * as m from '@/paraglide/messages.js'
-import { unwrap, upstreamQuery } from '@/queries/bridge'
-import {
-  useRefreshServers,
-  useServerSignIn,
-  useTestServer,
-  useToggle,
-} from '@/queries/servers'
-import { deleteUpstream } from '@/server/fns/upstreams'
+import { upstreamQuery } from '@/queries/bridge'
+import { useTestServer } from '@/queries/servers'
 import type { UpstreamView } from '@/server/types'
 
 // Set by the server when the owner comes back from a server's own sign-in page.
@@ -53,32 +31,8 @@ export const Route = createFileRoute('/')({
   pendingComponent: LoadingModules,
 })
 
-function ServerModule({
-  server,
-  edit,
-  index,
-}: {
-  server: UpstreamView
-  edit: (opener: HTMLButtonElement | null, focus?: FormFocus) => void
-  index: number
-}) {
-  const { copy, copied } = useCopy()
-  const menuTrigger = useRef<HTMLButtonElement>(null)
-  const [confirm, setConfirm] = useState(false)
-  const refresh = useRefreshServers()
-  const toggle = useToggle(server)
+function ServerModule({ server, index }: { server: UpstreamView; index: number }) {
   const test = useTestServer(() => ({ id: server.id }))
-  const signIn = useServerSignIn(server, () => edit(menuTrigger.current, 'app'))
-  const remove = useMutation({
-    mutationFn: async () => unwrap(await deleteUpstream({ data: { id: server.id } })),
-    onSuccess: async () => {
-      await refresh()
-      setConfirm(false)
-      toast.success(m.servers_deleted())
-    },
-    onError: showError,
-  })
-
   const status = statusOf(server)
   return (
     <article
@@ -89,73 +43,22 @@ function ServerModule({
       <div className="flex items-center gap-3">
         <StatusChip server={server} />
         <div className="ms-auto flex shrink-0 items-center gap-2">
-          {toggle.isPending && <Spinner />}
-          <Switch
-            className="z-10"
-            checked={server.enabled}
-            aria-label={m.servers_toggle({ name: server.name })}
-            disabled={toggle.isPending}
-            onCheckedChange={(value) => toggle.mutate(value)}
+          <ServerSwitch server={server} />
+          <ServerMenu
+            server={server}
+            test={{ run: () => test.mutate(), pending: test.isPending }}
           />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                ref={menuTrigger}
-                className="relative z-10"
-                variant="ghost"
-                size="icon"
-                disabled={test.isPending || signIn.isPending}
-                aria-label={m.common_actions({ name: server.name })}
-              >
-                {test.isPending ? <Spinner /> : <Ellipsis />}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => edit(menuTrigger.current)}>
-                <Pencil />
-                {m.servers_edit()}
-              </DropdownMenuItem>
-              {server.signIn && (
-                <DropdownMenuItem onSelect={() => signIn.mutate()}>
-                  <LogIn />
-                  {server.signIn.state === 'signed_out'
-                    ? m.server_form_access_sign_in()
-                    : m.servers_sign_in_again()}
-                </DropdownMenuItem>
-              )}
-              {status !== 'signin' && (
-                <DropdownMenuItem onSelect={() => test.mutate()}>
-                  <Unplug />
-                  {m.servers_test()}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem
-                onSelect={(e) => {
-                  e.preventDefault()
-                  void copy(server.mcpUrl)
-                }}
-              >
-                {copied ? <Check /> : <Copy />}
-                {copied ? m.common_copied() : m.servers_copy()}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setConfirm(true)}>
-                <Trash2 />
-                {m.servers_delete()}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
       </div>
       <h2 className="display mt-2 min-w-0 text-[28px]">
-        <button
-          type="button"
-          onClick={(event) => edit(event.currentTarget)}
-          className="block w-full truncate py-1 text-start after:absolute after:inset-0"
+        <Link
+          to="/servers/$slug"
+          params={{ slug: server.slug }}
+          className="block w-full truncate py-1 after:absolute after:inset-0"
           title={server.name}
         >
           {server.name}
-        </button>
+        </Link>
       </h2>
       <p
         className="mb-5 truncate font-mono text-[13px] text-muted-foreground"
@@ -165,24 +68,9 @@ function ServerModule({
       </p>
       <div className="mt-auto">
         {status === 'token' ? (
-          <Button
-            className="relative z-10 bg-warn px-2 text-on-signal"
-            variant="ghost"
-            onClick={(event) => edit(event.currentTarget, 'token')}
-          >
-            {m.servers_reenter()}
-          </Button>
+          <TokenButton server={server} />
         ) : status === 'signin' ? (
-          <Button
-            className="relative z-10 bg-warn px-2 text-on-signal"
-            variant="ghost"
-            disabled={signIn.isPending}
-            aria-busy={signIn.isPending}
-            onClick={() => signIn.mutate()}
-          >
-            {signIn.isPending && <Spinner />}
-            {m.servers_sign_in_action()}
-          </Button>
+          <SignInButton server={server} />
         ) : status === 'unknown' ||
           status === 'error' ||
           (!server.lastCheckedAt && !server.counts) ? (
@@ -199,25 +87,14 @@ function ServerModule({
           <Readout counts={server.counts} />
         )}
       </div>
-      {confirm && (
-        <Confirm
-          title={m.servers_delete_title({ name: server.name })}
-          description={m.servers_delete_help()}
-          action={m.servers_delete()}
-          pending={remove.isPending}
-          onConfirm={() => remove.mutate()}
-          onClose={() => setConfirm(false)}
-        />
-      )}
     </article>
   )
 }
 
-/** Tells the owner how signing in to a server went, then checks the connection. */
+/** Tells the owner how signing in to a server went, then opens that server. */
 function useSignInReturn(servers: UpstreamView[]) {
   const { signin, server: id } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const { mutate: check } = useTestServer(() => ({ id: id ?? '' }))
   const handled = useRef(false)
   useEffect(() => {
     if (!signin) {
@@ -233,33 +110,28 @@ function useSignInReturn(servers: UpstreamView[]) {
       const server = servers.find((row) => row.id === id)
       if (signin === 'done' && server) {
         toast.success(m.servers_sign_in_done({ name: server.name }))
-        check(server.id)
       } else if (signin === 'canceled') {
         toast.message(m.servers_sign_in_canceled())
       } else if (signin === 'failed') {
         toast.error(m.servers_sign_in_failed())
       }
-      void navigate({ search: {}, replace: true })
+      void (server
+        ? navigate({ to: '/servers/$slug', params: { slug: server.slug }, search: {}, replace: true })
+        : navigate({ search: {}, replace: true }))
     })
-  }, [signin, id, servers, check, navigate])
+  }, [signin, id, servers, navigate])
 }
 
 function Servers() {
   const { status } = Route.useRouteContext()
   const { data: servers } = useSuspenseQuery(upstreamQuery)
   useSignInReturn(servers)
-  const [editing, setEditing] = useState<{
-    opener: HTMLButtonElement | null
-    server?: UpstreamView
-    focus?: FormFocus
-  } | null>(null)
   const add = (
-    <Button
-      onClick={(event) => setEditing({ opener: event.currentTarget })}
-      className="sm:shrink-0"
-    >
-      <Plus />
-      {m.servers_add()}
+    <Button className="sm:shrink-0" asChild>
+      <Link to="/add">
+        <Plus />
+        {m.servers_add()}
+      </Link>
     </Button>
   )
   return (
@@ -270,23 +142,17 @@ function Servers() {
       <SignalCard origin={status.origin} servers={servers} />
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {servers.map((server, index) => (
-          <ServerModule
-            key={server.id}
-            server={server}
-            index={index}
-            edit={(opener, focus) => setEditing({ opener, server, focus })}
-          />
+          <ServerModule key={server.id} server={server} index={index} />
         ))}
         {servers.length ? (
-          <button
-            type="button"
+          <Link
+            to="/add"
             className="display module grid min-h-[196px] place-content-center justify-items-center gap-4 border-2 border-dashed border-frame p-5 text-[28px] hover:bg-signal hover:text-on-signal"
             style={{ animationDelay: servers.length * 30 + 'ms' }}
-            onClick={(event) => setEditing({ opener: event.currentTarget })}
           >
             <Plus className="size-12" strokeWidth={2.5} />
             {m.servers_plug()}
-          </button>
+          </Link>
         ) : (
           <div className="col-span-full grid min-h-[280px] place-content-center justify-items-center gap-4 border-2 border-dashed border-frame p-5 text-center">
             <h2 className="display text-4xl">{m.servers_nothing()}</h2>
@@ -295,15 +161,6 @@ function Servers() {
           </div>
         )}
       </div>
-      {editing && (
-        <ServerForm
-          server={editing.server}
-          focus={editing.focus}
-          opener={editing.opener}
-          origin={status.origin}
-          close={() => setEditing(null)}
-        />
-      )}
     </>
   )
 }

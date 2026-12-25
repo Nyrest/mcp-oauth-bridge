@@ -31,7 +31,8 @@ Each client authenticates against the owner's account. Upstream sign-ins are sep
 ```sh
 bun install
 bun run dev                                       # local dev (Vite + workerd)
-bun run build
+bun run check                                     # typecheck, lint and test
+bun run build                                     # runs `check` first, then builds
 bun run typecheck                                 # tsc --noEmit
 bun run lint
 bun run test
@@ -40,6 +41,8 @@ bun run db:generate                               # drizzle-kit generate → mig
 bunx wrangler d1 migrations apply DB --local      # apply migrations locally
 bun run deploy                                    # migrate remote D1, then wrangler deploy
 ```
+
+Pushing to `main` deploys through Cloudflare Workers Builds, which doesn't wait for GitHub Actions. `prebuild` is what stops a broken deploy, so keep the checks there. `.github/workflows/checks.yml` runs the same checks on pull requests and `main`.
 
 Run `typecheck`, `lint`, and `test` before finishing any task. Use `bun run test` (the project's test runner), not `bun test`. Bun is only the package manager and script runner; the app runs on Workers, so don't use Bun-only runtime APIs (`Bun.*`).
 
@@ -59,6 +62,7 @@ Run `typecheck`, `lint`, and `test` before finishing any task. Use `bun run test
 | --- | --- |
 | Better Auth secret (passed via `secret` in config) | `auth` |
 | Upstream credential encryption key (AES-GCM) | `upstream-tokens` |
+| Saved tool inputs and results (AES-GCM) | `call-details` |
 
 Need another key later? Add a label — never a new secret.
 
@@ -81,7 +85,7 @@ Need another key later? Add a label — never a new secret.
 - **All entries require OAuth** (Authorization Code + PKCE, dynamic client registration, `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource` metadata). Tokens are issued for the owner's account.
 - Use Streamable HTTP with clients and upstreams, with SSE fallback for upstreams. Send saved headers and the static or OAuth bearer token. OAuth overrides custom Authorization. Read usable tokens from D1, ask the object to renew within 30 seconds of expiry, and renew and replay once on HTTP 401.
 - For both `/mcp` and **Test connection**, allow 15 seconds total for token lookup, renewal and connection including SSE fallback. Let the object finish renewal and save the result after a timeout. Skip unavailable servers and report `unreachable` if still connected but unable to get a token, or `signed_out` for a lost sign-in.
-- **Merging (2+ upstreams on `/mcp`):** combine tools, prompts, resources, and resource templates into one server.
+- **Merging (2+ upstreams selected for `/mcp`, counting ones that are off or unreachable, so names stay the same):** combine tools, prompts, resources, and resource templates into one server.
   - Tools and prompts: `{slug}__{name}`.
   - Resources: rewrite URIs to a bridge-owned form that encodes the slug, and map back on read.
   - Route each call to the right upstream by its prefix; strip the prefix before forwarding.
@@ -97,7 +101,12 @@ Need another key later? Add a label — never a new secret.
 - Prefer owner-entered client details, then the public `/oauth/client-metadata.json` document, then a matching saved registration or new dynamic registration. Bind credentials to the issuer. Use PKCE S256, a single-use ten-minute state, the same owner session and issuer checks at `/api/servers/callback`.
 - Request JSON for code exchange and refresh. Check for OAuth errors even on HTTP 200. Treat `invalid_grant`, `invalid_client`, `unauthorized_client`, `bad_refresh_token` and `incorrect_client_credentials` as permanent unless HTTP status indicates a transient failure (408, 429 or 5xx).
 - D1 owns OAuth state. Queue mutations in `UPSTREAM_AUTH.idFromName(upstream.id)`. Run migrations before RPCs and alarms. Keep only the upstream identity and alarm in the object. Refresh disabled servers too, retry transient failures with backoff, and expire revoked grants. If a token is unusable, retry on demand once 30 seconds have passed since the last failed attempt. Reset backoff on success.
-- A URL or client change signs the server out. A new URL drops dynamic registration and keeps the issuer binding on manual details. If the issuer changes, return `app_details_needed` before using a saved secret. Public clients can rebind. A different client ID or any non-empty secret entry (even the same value) clears the binding. Switching methods clears the previous credentials. Never use a saved sign-in to test a different address.
+- A URL or client change signs the server out. A new URL drops dynamic registration and keeps the issuer binding on manual details. If the issuer changes, return `app_details_needed` before using a saved secret. Public clients can rebind. A different client ID or any non-empty secret entry (even the same value) clears the binding. Switching methods clears the previous credentials. Never use a saved sign-in to test a different address. The same goes for saved tokens and header values: after an address change, testing or saving returns `credentials_needed` until they are typed again or removed.
+- **Pages, not sidebars.** `/add` adds a server. `/servers/{slug}` manages one, with tabs for tools, resources, prompts and settings. The tab and the chosen item live in the URL. On phones the list and the item take turns.
+- **Import** (`/import`, `src/lib/server-import.ts`): reads an `mcp.json` in the browser and adds the chosen servers through the same server functions as `/add`. Accepts the formats of common apps, comments, and `mcp-remote` entries. Programs that run on the owner's computer are listed but can't be added.
+- **Call log** (`/activity`, `src/server/calls.ts`): one record per tool call from an app or from a server's page: app, server, tool, outcome and time. Inputs and results are saved only if the owner turns that on; they are shortened and encrypted. The owner sets limits by age, number of records and total size; the oldest go first. Size and count hold after every write using running totals, never a full scan. A daily cron applies the age limit and corrects the totals. Logging must never delay or fail a call.
+- **Browse and run** (`src/server/fns/explore.ts`): list what a server offers, run a tool, open a resource, show a prompt. These always use the saved address and credentials, also for servers that are off. Forms are built from the tool's input schema (`src/lib/tool-input.ts`), with JSON as the fallback. Confirm tools marked destructive. Never retry a tool call. Show results as text, images, audio or downloads; never render HTML from a server.
+- Files in `src/server/fns/` export only server functions. Any other export pulls server code into the browser bundle and breaks the build.
 - **Test connection** button shows whether it works and what it offers (tool count etc.).
 - Tokens are encrypted with AES-GCM (Web Crypto, random 12-byte IV per value) using the key described in *Secrets and encryption*. They're never sent back to the browser after saving — show a masked value only.
 

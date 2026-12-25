@@ -14,6 +14,18 @@ Enter the server address. If it supports sign-in, choose **Save and sign in**. A
 
 If the provider asks you to register an app, copy the return link shown in the bridge (for example, `https://your-bridge.example/api/servers/callback`). Paste it into the provider’s redirect URL field, then enter the client ID and any client secret in the bridge.
 
+## Bring your servers from another app
+
+Choose **Add server**, then open the `mcp.json` link. Paste the file from Claude, Cursor, VS Code, or a similar app and pick the servers to add. Servers that run as a program on your computer can't be added.
+
+## See and use what a server offers
+
+Open a server from the dashboard to see its tools, resources, and prompts. You can run a tool, open a resource, or show a prompt right there. This uses the real service, so a tool that changes things really changes them. The server's settings are on the same page.
+
+## See what your apps did
+
+**Activity** lists every tool call: the app, the tool, the time, how long it took, and whether it worked. In Settings you can turn this off, limit how many days, records, or megabytes to keep, or also save what was sent and returned. Those details are off by default and stored encrypted.
+
 ## Local development
 
 Install Bun and a current Node.js LTS release. Copy `.dev.vars.example` to `.dev.vars` and set a separate local `APP_SECRET`.

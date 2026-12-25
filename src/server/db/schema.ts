@@ -1,7 +1,7 @@
 import { relations, sql } from 'drizzle-orm'
-import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sqliteTable, text, integer, index, uniqueIndex, check } from 'drizzle-orm/sqlite-core'
 import type { OAuthServer } from '../mcp/oauth-client'
-import type { AuthType, UpstreamSignIn } from '../types'
+import type { AuthType, CallOutcome, UpstreamSignIn } from '../types'
 
 export const user = sqliteTable(
   'user',
@@ -475,3 +475,65 @@ export const clientSelection = sqliteTable('client_selection', {
     .notNull()
     .$onUpdate(() => Date.now()),
 })
+
+// Snapshot names and IDs independently of the lifetime of an app or server.
+export const callLog = sqliteTable(
+  'call_log',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    at: integer('at').notNull(),
+    clientId: text('client_id'),
+    appName: text('app_name'),
+    upstreamId: text('upstream_id'),
+    serverName: text('server_name'),
+    tool: text('tool').notNull(),
+    outcome: text('outcome').$type<CallOutcome>().notNull(),
+    ms: integer('ms').notNull(),
+    inputEnc: text('input_enc'),
+    outputEnc: text('output_enc'),
+    // BLOB lengths count UTF-8 bytes, including embedded NULs.
+    size: integer('size')
+      .notNull()
+      .generatedAlwaysAs(
+        sql`200
+      + length(cast(id as blob)) + length(cast(tool as blob)) + length(cast(outcome as blob))
+      + coalesce(length(cast(client_id as blob)), 0) + coalesce(length(cast(app_name as blob)), 0)
+      + coalesce(length(cast(upstream_id as blob)), 0) + coalesce(length(cast(server_name as blob)), 0)
+      + coalesce(length(cast(input_enc as blob)), 0) + coalesce(length(cast(output_enc as blob)), 0)`,
+        { mode: 'stored' },
+      ),
+  },
+  (table) => [
+    index('call_log_at').on(table.at, table.id),
+    index('call_log_client').on(table.clientId, table.at, table.id),
+    index('call_log_upstream').on(table.upstreamId, table.at, table.id),
+  ],
+)
+
+export const callSettings = sqliteTable(
+  'call_settings',
+  {
+    id: integer('id').primaryKey(),
+    record: integer('record', { mode: 'boolean' }).notNull(),
+    details: integer('details', { mode: 'boolean' }).notNull(),
+    days: integer('days'),
+    maxCalls: integer('max_calls').default(100_000),
+    maxMegabytes: integer('max_megabytes').default(100),
+    detailKilobytes: integer('detail_kilobytes').notNull().default(32),
+  },
+  (table) => [check('single_settings', sql`${table.id} = 1`)],
+)
+
+export const callUsage = sqliteTable(
+  'call_usage',
+  {
+    id: integer('id').primaryKey(),
+    count: integer('count').notNull(),
+    bytes: integer('bytes').notNull(),
+    // Pass the exact prefix length from the accounting statement to DELETE in the same batch.
+    trimCount: integer('trim_count').notNull().default(0),
+  },
+  (table) => [check('single_usage', sql`${table.id} = 1`)],
+)

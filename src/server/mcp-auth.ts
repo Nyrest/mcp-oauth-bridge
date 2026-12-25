@@ -16,6 +16,8 @@ import type { McpAccess } from './types'
 
 export type McpRequestAccess = McpAccess & {
   connectionId: string
+  /** Valid direct grant, but the original server has been deleted. */
+  missing?: boolean
   /** Extensions the client declared at `initialize`, saved for later stateless requests. */
   clientExtensions?: ClientExtensions
 }
@@ -93,7 +95,7 @@ export async function verifyMcpRequest(
       return unauthorized()
     }
     if (connection.currentId === null) {
-      return Response.json({ error: 'not_found' }, { status: 404 })
+      return { clientId, connectionId: connection.id, target, missing: true }
     }
     if (connection.currentId !== connection.grantedId) {
       return unauthorized()

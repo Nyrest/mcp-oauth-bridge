@@ -15,6 +15,13 @@
       "when": 1798120926280,
       "tag": "0001_smiling_mentor",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798164835922,
+      "tag": "0002_brainy_luke_cage",
+      "breakpoints": true
     }
   ]
 }

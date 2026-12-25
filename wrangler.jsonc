@@ -4,6 +4,7 @@
   "main": "src/server.ts",
   "compatibility_date": "2026-12-16",
   "compatibility_flags": ["nodejs_compat"],
+  "triggers": { "crons": ["17 3 * * *"] },
   "secrets": { "required": ["APP_SECRET"] },
   "observability": {
     "enabled": true,

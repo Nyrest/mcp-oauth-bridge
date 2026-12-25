@@ -5,7 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { getPlatformProxy } from 'wrangler'
 import { handleAuth } from '../auth'
 import { getDb } from '../db'
-import { upstream } from '../db/schema'
+import { callLog, upstream } from '../db/schema'
 import { registerOwner } from '../fns/setup'
 import { handleMcp } from '../mcp/handler'
 import { verifyMcpRequest } from '../mcp-auth'
@@ -174,16 +174,21 @@ async function deletedServerGrant() {
 }
 
 it('returns JSON 404 for a valid direct grant after deletion', async () => {
-  const { token } = await deletedServerGrant()
+  const { token, db } = await deletedServerGrant()
   const response = await handleMcp(
     new Request(resource + '/docs', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find' } }),
     }),
     'docs',
   )
   expect(response.status).toBe(404)
   expect(await response.json()).toEqual({ error: 'not_found' })
+  await Promise.all(bindings.pending.splice(0))
+  expect(await db.select().from(callLog)).toMatchObject([
+    { tool: 'find', outcome: 'failed', upstreamId: null },
+  ])
 }, 30_000)
 
 it('rejects an old direct grant after slug reuse', async () => {

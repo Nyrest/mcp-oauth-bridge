@@ -11,6 +11,7 @@ import { upstreamAuth } from '../upstream-access'
 import { slugError } from '../mcp/naming'
 import { checkConnection } from '../mcp/upstream-client'
 import { requireOwner } from '../middleware'
+import { byIdentifier, saveCheck, validate } from '../saved-upstream'
 import type { Result, SignInSupport, TestResult, UpstreamInput, UpstreamView } from '../types'
 
 const byId = z.object({ id: z.string().min(1) })
@@ -40,16 +41,8 @@ const testInput = z.union([
   byId.strict(),
 ])
 
-function validate<T>(schema: z.ZodType<T, T>) {
-  return (value: T) => schema.safeParse(value).data ?? null
-}
-
 function view(row: SavedUpstream) {
   return upstreamView(row, new URL(getRequest().url).origin)
-}
-
-function byIdentifier(id: string) {
-  return getDb().select().from(upstream).where(eq(upstream.id, id)).get()
 }
 
 export const listUpstreams = createServerFn({ method: 'GET' })
@@ -155,19 +148,12 @@ export const testUpstream = createServerFn({ method: 'POST' })
       return { ok: false, code: 'invalid_url' }
     }
     const credentials = 'url' in data ? await savedCredentials(data, row) : row
-    if (!credentials) {
-      return { ok: false, code: 'invalid_input' }
+    if (!credentials || typeof credentials === 'string') {
+      return { ok: false, code: credentials ?? 'invalid_input' }
     }
     const result = await checkConnection(connectionDetails({ ...credentials, id: row?.id, url }))
     if (row) {
-      await getDb()
-        .update(upstream)
-        .set({
-          lastCheckAt: Date.now(),
-          lastCheckOk: result.ok,
-          lastCheckCounts: result.ok ? result.counts : null,
-        })
-        .where(eq(upstream.id, row.id))
+      await saveCheck(row.id, result.ok ? result.counts : null)
     }
     return { ok: true, data: result }
   })

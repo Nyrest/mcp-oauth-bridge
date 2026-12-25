@@ -10,7 +10,10 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ActivityRouteImport } from './routes/activity'
+import { Route as AddRouteImport } from './routes/add'
 import { Route as AppsRouteImport } from './routes/apps'
+import { Route as ImportRouteImport } from './routes/import'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SetupRouteImport } from './routes/setup'
@@ -20,6 +23,7 @@ import { Route as DotwellKnownOauthProtectedResourceRouteImport } from './routes
 import { Route as McpSlugRouteImport } from './routes/mcp.$slug'
 import { Route as OauthClientMetadataDotjsonRouteImport } from './routes/oauth.client-metadata[.]json'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
+import { Route as ServersSlugRouteImport } from './routes/servers.$slug'
 import { Route as DotwellKnownOauthProtectedResourceMcpRouteImport } from './routes/[.]well-known.oauth-protected-resource.mcp'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiServersCallbackRouteImport } from './routes/api/servers.callback'
@@ -30,9 +34,24 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ActivityRoute = ActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AddRoute = AddRouteImport.update({
+  id: '/add',
+  path: '/add',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppsRoute = AppsRouteImport.update({
   id: '/apps',
   path: '/apps',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ImportRoute = ImportRouteImport.update({
+  id: '/import',
+  path: '/import',
   getParentRoute: () => rootRouteImport,
 } as any)
 const McpRoute = McpRouteImport.update({
@@ -83,6 +102,11 @@ const OauthConsentRoute = OauthConsentRouteImport.update({
   path: '/oauth/consent',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ServersSlugRoute = ServersSlugRouteImport.update({
+  id: '/servers/$slug',
+  path: '/servers/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DotwellKnownOauthProtectedResourceMcpRoute =
   DotwellKnownOauthProtectedResourceMcpRouteImport.update({
     id: '/mcp',
@@ -108,7 +132,10 @@ const DotwellKnownOauthProtectedResourceMcpSlugRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
+  '/add': typeof AddRoute
   '/apps': typeof AppsRoute
+  '/import': typeof ImportRoute
   '/mcp': typeof McpRouteWithChildren
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
@@ -118,6 +145,7 @@ export interface FileRoutesByFullPath {
   '/mcp/$slug': typeof McpSlugRoute
   '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/servers/$slug': typeof ServersSlugRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/servers/callback': typeof ApiServersCallbackRoute
@@ -125,7 +153,10 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
+  '/add': typeof AddRoute
   '/apps': typeof AppsRoute
+  '/import': typeof ImportRoute
   '/mcp': typeof McpRouteWithChildren
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
@@ -135,6 +166,7 @@ export interface FileRoutesByTo {
   '/mcp/$slug': typeof McpSlugRoute
   '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/servers/$slug': typeof ServersSlugRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/servers/callback': typeof ApiServersCallbackRoute
@@ -143,7 +175,10 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
+  '/add': typeof AddRoute
   '/apps': typeof AppsRoute
+  '/import': typeof ImportRoute
   '/mcp': typeof McpRouteWithChildren
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
@@ -153,6 +188,7 @@ export interface FileRoutesById {
   '/mcp/$slug': typeof McpSlugRoute
   '/oauth/client-metadata.json': typeof OauthClientMetadataDotjsonRoute
   '/oauth/consent': typeof OauthConsentRoute
+  '/servers/$slug': typeof ServersSlugRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRouteWithChildren
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/servers/callback': typeof ApiServersCallbackRoute
@@ -162,7 +198,10 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/activity'
+    | '/add'
     | '/apps'
+    | '/import'
     | '/mcp'
     | '/settings'
     | '/setup'
@@ -172,6 +211,7 @@ export interface FileRouteTypes {
     | '/mcp/$slug'
     | '/oauth/client-metadata.json'
     | '/oauth/consent'
+    | '/servers/$slug'
     | '/.well-known/oauth-protected-resource/mcp'
     | '/api/auth/$'
     | '/api/servers/callback'
@@ -179,7 +219,10 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/activity'
+    | '/add'
     | '/apps'
+    | '/import'
     | '/mcp'
     | '/settings'
     | '/setup'
@@ -189,6 +232,7 @@ export interface FileRouteTypes {
     | '/mcp/$slug'
     | '/oauth/client-metadata.json'
     | '/oauth/consent'
+    | '/servers/$slug'
     | '/.well-known/oauth-protected-resource/mcp'
     | '/api/auth/$'
     | '/api/servers/callback'
@@ -196,7 +240,10 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/activity'
+    | '/add'
     | '/apps'
+    | '/import'
     | '/mcp'
     | '/settings'
     | '/setup'
@@ -206,6 +253,7 @@ export interface FileRouteTypes {
     | '/mcp/$slug'
     | '/oauth/client-metadata.json'
     | '/oauth/consent'
+    | '/servers/$slug'
     | '/.well-known/oauth-protected-resource/mcp'
     | '/api/auth/$'
     | '/api/servers/callback'
@@ -214,7 +262,10 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ActivityRoute: typeof ActivityRoute
+  AddRoute: typeof AddRoute
   AppsRoute: typeof AppsRoute
+  ImportRoute: typeof ImportRoute
   McpRoute: typeof McpRouteWithChildren
   SettingsRoute: typeof SettingsRoute
   SetupRoute: typeof SetupRoute
@@ -223,6 +274,7 @@ export interface RootRouteChildren {
   DotwellKnownOauthProtectedResourceRoute: typeof DotwellKnownOauthProtectedResourceRouteWithChildren
   OauthClientMetadataDotjsonRoute: typeof OauthClientMetadataDotjsonRoute
   OauthConsentRoute: typeof OauthConsentRoute
+  ServersSlugRoute: typeof ServersSlugRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiServersCallbackRoute: typeof ApiServersCallbackRoute
 }
@@ -236,11 +288,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/activity': {
+      id: '/activity'
+      path: '/activity'
+      fullPath: '/activity'
+      preLoaderRoute: typeof ActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/add': {
+      id: '/add'
+      path: '/add'
+      fullPath: '/add'
+      preLoaderRoute: typeof AddRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/apps': {
       id: '/apps'
       path: '/apps'
       fullPath: '/apps'
       preLoaderRoute: typeof AppsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/import': {
+      id: '/import'
+      path: '/import'
+      fullPath: '/import'
+      preLoaderRoute: typeof ImportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/mcp': {
@@ -304,6 +377,13 @@ declare module '@tanstack/react-router' {
       path: '/oauth/consent'
       fullPath: '/oauth/consent'
       preLoaderRoute: typeof OauthConsentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/servers/$slug': {
+      id: '/servers/$slug'
+      path: '/servers/$slug'
+      fullPath: '/servers/$slug'
+      preLoaderRoute: typeof ServersSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.well-known/oauth-protected-resource/mcp': {
@@ -379,7 +459,10 @@ const DotwellKnownOauthProtectedResourceRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ActivityRoute: ActivityRoute,
+  AddRoute: AddRoute,
   AppsRoute: AppsRoute,
+  ImportRoute: ImportRoute,
   McpRoute: McpRouteWithChildren,
   SettingsRoute: SettingsRoute,
   SetupRoute: SetupRoute,
@@ -390,6 +473,7 @@ const rootRouteChildren: RootRouteChildren = {
     DotwellKnownOauthProtectedResourceRouteWithChildren,
   OauthClientMetadataDotjsonRoute: OauthClientMetadataDotjsonRoute,
   OauthConsentRoute: OauthConsentRoute,
+  ServersSlugRoute: ServersSlugRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiServersCallbackRoute: ApiServersCallbackRoute,
 }

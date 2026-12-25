@@ -31,7 +31,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   beforeLoad: async ({ location, context }) => {
     const [theme, status] = await Promise.all([readTheme(), getAppStatus()])
     const path = location.pathname.replace(/\/+$/, '') || '/'
-    const shell = ['/', '/settings', '/apps'].includes(path)
+    const shell =
+      ['/', '/add', '/import', '/apps', '/activity', '/settings'].includes(path) ||
+      path.startsWith('/servers/')
     if (status.secretOk) {
       if (!status.hasOwner) {
         if (path !== '/setup') {

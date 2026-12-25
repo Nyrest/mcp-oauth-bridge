@@ -42,9 +42,21 @@ function mergeHeaders(saved: HeadersMap | null, input: HeaderInput) {
 }
 
 export async function savedCredentials(
-  input: Pick<UpstreamInput, 'token' | 'headers' | 'authType'>,
+  input: Pick<UpstreamInput, 'url' | 'token' | 'headers' | 'authType'>,
   row?: SavedUpstream,
 ) {
+  const authType = input.authType ?? row?.authType ?? 'token'
+  if (row && new URL(input.url).href !== new URL(row.url).href) {
+    if (
+      (authType === 'token' && row.tokenEnc && input.token === undefined) ||
+      (row.headersEnc && input.headers === undefined) ||
+      input.headers?.some(({ value }) => value === null)
+    ) {
+      return 'credentials_needed' as const
+    }
+    // Only freshly supplied credentials may be used at a different address.
+    row = undefined
+  }
   let headersEnc = row?.headersEnc ?? null
   if (input.headers !== undefined) {
     const headers = mergeHeaders(await readHeaders(headersEnc), input.headers)
@@ -53,7 +65,6 @@ export async function savedCredentials(
     }
     headersEnc = input.headers.length ? await encrypt(JSON.stringify(headers)) : null
   }
-  const authType = input.authType ?? row?.authType ?? 'token'
   let tokenEnc = row?.tokenEnc ?? null
   if (authType === 'oauth') {
     tokenEnc = null

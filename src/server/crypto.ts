@@ -7,7 +7,9 @@ export function getAppSecret(): string | null {
 
 const encoder = new TextEncoder()
 
-export async function deriveKeyBytes(label: 'auth' | 'upstream-tokens') {
+type EncryptionLabel = 'upstream-tokens' | 'call-details'
+
+export async function deriveKeyBytes(label: 'auth' | EncryptionLabel) {
   const secret = getAppSecret()
   if (!secret) {
     throw new Error('APP_SECRET is missing or too short')
@@ -53,24 +55,30 @@ export async function getAuthSecret() {
   return encode(await deriveKeyBytes('auth'))
 }
 
-async function tokenKey() {
-  return crypto.subtle.importKey('raw', await deriveKeyBytes('upstream-tokens'), 'AES-GCM', false, [
+async function encryptionKey(label: EncryptionLabel) {
+  return crypto.subtle.importKey('raw', await deriveKeyBytes(label), 'AES-GCM', false, [
     'encrypt',
     'decrypt',
   ])
 }
 
-export async function encrypt(plain: string): Promise<string> {
+export async function encrypt(
+  plain: string,
+  label: EncryptionLabel = 'upstream-tokens',
+): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const ciphertext = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv },
-    await tokenKey(),
+    await encryptionKey(label),
     encoder.encode(plain),
   )
   return `v1.${encode(iv)}.${encode(new Uint8Array(ciphertext))}`
 }
 
-export async function decrypt(s: string): Promise<string | null> {
+export async function decrypt(
+  s: string,
+  label: EncryptionLabel = 'upstream-tokens',
+): Promise<string | null> {
   const [version, nonce, payload, extra] = s.split('.')
   if (version !== 'v1' || nonce?.length !== 16 || !payload || extra !== undefined) {
     return null
@@ -78,7 +86,7 @@ export async function decrypt(s: string): Promise<string | null> {
   try {
     const plain = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: decode(nonce) },
-      await tokenKey(),
+      await encryptionKey(label),
       decode(payload),
     )
     return new TextDecoder().decode(plain)

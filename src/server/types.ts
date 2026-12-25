@@ -8,6 +8,8 @@ export type ErrorCode =
   | 'invalid_url'
   | 'invalid_input'
   | 'app_details_needed'
+  // The address changed, so saved tokens and header values must be entered again.
+  | 'credentials_needed'
   | 'sign_in_unavailable'
 
 export type Result<T> = { ok: true; data: T } | { ok: false; code: ErrorCode }
@@ -88,3 +90,115 @@ export type ConnectedApp = McpAccess & {
   connectedAt: number
   lastUsedAt: number | null
 }
+
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
+export type JsonObject = { [key: string]: Json }
+
+/** What a server offers, read live from the server. Names and descriptions are the server's own words. */
+export type ServerItems = {
+  instructions?: string
+  tools: ToolItem[]
+  prompts: PromptItem[]
+  resources: ResourceItem[]
+  templates: TemplateItem[]
+}
+export type ToolItem = {
+  name: string
+  title?: string
+  description?: string
+  inputSchema: JsonObject
+  outputSchema?: JsonObject
+  // The server's own hints. Missing means it didn't say.
+  readOnly?: boolean
+  destructive?: boolean
+}
+export type PromptItem = {
+  name: string
+  title?: string
+  description?: string
+  arguments: { name: string; description?: string; required: boolean }[]
+}
+export type ResourceItem = {
+  uri: string
+  name: string
+  title?: string
+  description?: string
+  mimeType?: string
+  size?: number
+}
+export type TemplateItem = Omit<ResourceItem, 'uri' | 'size'> & { uriTemplate: string }
+
+export type ResourceContent = { uri: string; mimeType?: string } & (
+  | { text: string }
+  // Base64.
+  | { blob: string }
+)
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image' | 'audio'; data: string; mimeType: string }
+  | { type: 'resource'; resource: ResourceContent }
+  | { type: 'link'; uri: string; name: string; title?: string; description?: string }
+
+/** The answer to one request made from a server's page. `rejected` carries the server's own message. */
+export type ServerReply<T> =
+  | { ok: true; ms: number; value: T }
+  | { ok: false; ms: number; reason: FailureReason }
+  | { ok: false; ms: number; reason: 'rejected'; detail: string }
+
+export type ToolOutput = { isError: boolean; content: ContentBlock[]; structured?: JsonObject }
+export type PromptOutput = {
+  description?: string
+  messages: { role: 'user' | 'assistant'; content: ContentBlock }[]
+}
+
+/** `error`: the tool reported a problem. `failed`: the bridge got no usable answer. */
+export type CallOutcome = 'ok' | 'error' | 'failed' | 'canceled'
+export type CallRecord = {
+  id: string
+  // When the call started.
+  at: number
+  // Null when the owner ran the tool on the server's page.
+  app: string | null
+  // The server's name at the time. Null if the app named a server it can't use.
+  server: string | null
+  // Without the server prefix.
+  tool: string
+  outcome: CallOutcome
+  ms: number
+  hasDetails: boolean
+}
+export type CallPage = { calls: CallRecord[]; next: string | null }
+export type CallFilter = {
+  // A client id, or 'owner' for calls made on a server's page.
+  app?: string
+  // An upstream id. Deleted servers keep theirs.
+  server?: string
+  // Everything except 'ok'.
+  problems?: boolean
+}
+/** The apps and servers that appear in the log, for the filters. */
+export type CallSources = {
+  apps: { id: string; name: string }[]
+  servers: { id: string; name: string }[]
+}
+export type SavedText = { text: string; shortened: boolean }
+/** Null means it wasn't saved. `unreadable` means APP_SECRET changed since. */
+export type CallDetails = { input: SavedText | null; output: SavedText | null; unreadable: boolean }
+export type CallSettings = {
+  record: boolean
+  // Also save what was sent and what came back.
+  details: boolean
+  // The oldest records go first once any of these is passed. Null means no limit.
+  days: number | null
+  maxCalls: number | null
+  maxMegabytes: number | null
+  // For each input and each result. Longer ones are shortened.
+  detailKilobytes: number
+}
+export const callLimits = {
+  days: { min: 1, max: 3650 },
+  maxCalls: { min: 1, max: 1_000_000 },
+  maxMegabytes: { min: 1, max: 5000 },
+  detailKilobytes: { min: 1, max: 256 },
+} as const
+export type CallUsage = { count: number; bytes: number }

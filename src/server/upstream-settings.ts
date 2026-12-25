@@ -56,8 +56,8 @@ export async function saveSettings(
     return { ok: false, code: 'not_found' }
   }
   const credentials = await savedCredentials(data, previous)
-  if (!credentials) {
-    return { ok: false, code: 'invalid_input' }
+  if (!credentials || typeof credentials === 'string') {
+    return { ok: false, code: credentials ?? 'invalid_input' }
   }
   const { name, slug, url } = data
   const oauth = credentials.authType === 'oauth'

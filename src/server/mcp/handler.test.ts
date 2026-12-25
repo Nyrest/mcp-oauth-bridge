@@ -3,12 +3,14 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import {
   CallToolRequestSchema,
   CompleteRequestSchema,
+  ErrorCode,
   GetPromptRequestSchema,
   LATEST_PROTOCOL_VERSION,
   ListPromptsRequestSchema,
   ListResourcesRequestSchema,
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  McpError,
   ReadResourceRequestSchema,
   SubscribeRequestSchema,
   UnsubscribeRequestSchema,
@@ -19,9 +21,12 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '../db'
 import { ensureMigrated } from '../db/migrate'
 import { encrypt } from '../crypto'
+import { readDetails } from '../calls'
 import { mockUpstreamAuth } from '../mock-upstream-auth'
 import { z } from 'zod'
 import {
+  callLog,
+  callSettings,
   upstream,
   upstreamOAuth,
   clientSelection,
@@ -46,8 +51,10 @@ import { connectionDetails, validAddress } from './credentials'
 import { handleMcp } from './handler'
 
 const bindings = vi.hoisted(() => ({ APP_SECRET: 'test-only-secret'.repeat(3) }))
+const pending: Promise<unknown>[] = []
 vi.mock('cloudflare:workers', () => ({
   env: bindings,
+  waitUntil: (promise: Promise<unknown>) => pending.push(promise),
   DurableObject: class {
     constructor(readonly ctx: DurableObjectState, readonly env: Env) {}
   },
@@ -89,7 +96,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   const db = getDb()
-  await db.batch([db.delete(upstream), db.delete(clientSelection)])
+  await db.batch([db.delete(upstream), db.delete(clientSelection), db.delete(callLog), db.delete(callSettings)])
   vi.mocked(verifyMcpRequest).mockImplementation(async (_, target) => ({
     clientId: 'app',
     connectionId: 'conn',
@@ -100,10 +107,16 @@ beforeEach(async () => {
   }))
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(pending.splice(0))
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+async function records() {
+  await Promise.all(pending.splice(0))
+  return getDb().select().from(callLog).orderBy(callLog.at)
+}
 
 function unwrap<T>(result: Result<T>) {
   if (!result.ok) {
@@ -293,6 +306,15 @@ function fakeUpstreams(fail?: 'list' | 'connect', rich = false): Fake['requests'
       return { tools: [{ name: 'search__all', inputSchema: { type: 'object' } }], nextCursor: 'more' }
     })
     server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+      if (params.name === 'rejected') {
+        throw new Error('bad arguments')
+      }
+      if (params.name === 'timeout') {
+        throw new McpError(ErrorCode.RequestTimeout, 'timed out')
+      }
+      if (params.name === 'problem') {
+        return { content: [], isError: true }
+      }
       if (params.name === 'slow') {
         const token = extra._meta?.progressToken
         if (token !== undefined) {
@@ -414,7 +436,7 @@ async function seed() {
     )
 }
 
-function post(method: string, params: object = {}, slug?: string) {
+function post(method: string, params: object = {}, slug?: string, signal?: AbortSignal) {
   return handleMcp(
     new Request('https://bridge.test/mcp' + (slug ? '/' + slug : ''), {
       method: 'POST',
@@ -423,6 +445,7 @@ function post(method: string, params: object = {}, slug?: string) {
         'content-type': 'application/json',
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal,
     }),
     slug,
   )
@@ -554,11 +577,98 @@ it('passes through single and one-selected names and enforces auth before routin
   vi.mocked(verifyMcpRequest).mockResolvedValueOnce({
     clientId: 'app',
     connectionId: 'conn',
-    target: { kind: 'unified', upstreamIds: ['aa', 'missing', 'off'] },
+    target: { kind: 'unified', upstreamIds: ['aa'] },
   })
   expect((await rpc('resources/list')).result).toMatchObject({
     resources: [{ name: 'file', uri: resource }],
   })
+})
+
+it('keeps the prefix for lists and calls when one of two selected servers is off', async () => {
+  await seed()
+  const fake = fakeUpstreams()
+  vi.mocked(verifyMcpRequest).mockResolvedValue({
+    clientId: 'app', connectionId: 'conn', target: { kind: 'unified', upstreamIds: ['aa', 'off'] },
+  })
+  expect((await rpc('tools/list')).result).toMatchObject({
+    tools: [{ name: 'aa__search__all' }, { name: 'aa__last' }],
+  })
+  expect((await rpc('resources/list')).result).toMatchObject({
+    resources: [{ name: 'aa__file', uri: 'aa+' + resource }],
+  })
+  expect((await rpc('tools/call', { name: 'aa__search__all', arguments: { q: 1 } })).result)
+    .toMatchObject({ content: [{ text: 'aa:search__all:1' }] })
+  expect((await rpc('tools/call', { name: 'off__last' })).error).toBeDefined()
+  expect(fake.every((request) => request.url === address)).toBe(true)
+  expect(await records()).toMatchObject([
+    { upstreamId: 'aa', tool: 'search__all', outcome: 'ok' },
+    { upstreamId: 'off', tool: 'last', outcome: 'failed' },
+  ])
+})
+
+it('logs app calls and protocol errors without logging lists, prompts or reads', async () => {
+  await seed()
+  fakeUpstreams()
+  await getDb().insert(callSettings).values({ id: 1, record: true, details: true, days: 30 })
+  await rpc('tools/list')
+  await rpc('prompts/get', { name: 'aa__start' })
+  await rpc('resources/read', { uri: 'aa+' + resource })
+  await rpc('tools/call', { name: 'search__all', arguments: { q: 'query' } }, 'aa')
+  await rpc('tools/call', { name: 'bb__problem' })
+  await rpc('tools/call', { name: 'aa__rejected' })
+  await rpc('tools/call', { name: 'unselected__last' })
+  await rpc('tools/call', { name: 'bb__timeout' })
+  const rows = await records()
+  expect(rows).toMatchObject([
+    { clientId: 'app', upstreamId: 'aa', serverName: 'aa', tool: 'search__all', outcome: 'ok' },
+    { upstreamId: 'bb', tool: 'problem', outcome: 'error' },
+    { upstreamId: 'aa', tool: 'rejected', outcome: 'error' },
+    { upstreamId: null, serverName: null, tool: 'unselected__last', outcome: 'failed' },
+    { upstreamId: 'bb', tool: 'timeout', outcome: 'failed' },
+  ])
+  expect(await readDetails(rows[0])).toMatchObject({
+    input: { text: '{"q":"query"}' },
+    output: { text: expect.stringContaining('aa:search__all:query') },
+  })
+  expect((await readDetails(rows[2])).output?.text).toBe('bad arguments')
+})
+
+it('logs the intended server on partial and total connection failure', async () => {
+  await seed()
+  fakeUpstreams('connect')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect((await rpc('tools/call', { name: 'bb__last' })).error).toBeDefined()
+  expect((await rpc('tools/call', { name: 'search__all' }, 'bb')).error).toBeDefined()
+  expect((await post('tools/call', { name: 'last' }, 'missing')).status).toBe(404)
+  expect(await records()).toMatchObject([
+    { upstreamId: 'bb', tool: 'last', outcome: 'failed' },
+    { upstreamId: 'bb', tool: 'search__all', outcome: 'failed' },
+    { upstreamId: null, tool: 'last', outcome: 'failed' },
+  ])
+})
+
+it.each(['stream', 'signal'])('records a single cancellation on %s disconnect', async (mode) => {
+  await seed()
+  fakeUpstreams()
+  const upstreamFetch = globalThis.fetch
+  let release: (() => void) | undefined
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (String(init.body).includes('tools/call')) {
+      await new Promise<void>((resolve) => { release = resolve })
+    }
+    return upstreamFetch(url, init)
+  })
+  const controller = new AbortController()
+  const response = await post('tools/call', { name: 'aa__last' }, undefined, controller.signal)
+  await vi.waitFor(() => expect(release).toBeDefined())
+  if (mode === 'signal') {
+    controller.abort()
+  } else {
+    await response.body?.cancel()
+  }
+  release?.()
+  expect(await records()).toMatchObject([{ upstreamId: 'aa', tool: 'last', outcome: 'canceled' }])
+  await response.body?.cancel()
 })
 
 it('tests saved credentials with overrides and persists counts without changing credentials', async () => {
@@ -635,6 +745,51 @@ it('reports unreachable for a connected server without a usable token and serves
     reason: 'unreachable',
   })
   expect(requests.every((request) => request.url === address)).toBe(true)
+})
+
+it('blocks testing and saving a different address with any retained credentials', async () => {
+  const saved = unwrap(await createUpstream({ data: { ...details, ...secrets } }))
+  const requests = fakeUpstreams()
+  const changed = { ...details, id: saved.id, url: address + '/other' }
+  for (const data of [
+    { ...changed, headers: [] },
+    { ...changed, token: 'new' },
+    { ...changed, token: '', headers: [{ name: 'X-Key', value: null }] },
+    { ...changed, authType: 'oauth' as const, url: 'https://other.test/mcp' },
+  ]) {
+    const error = { ok: false, code: 'credentials_needed' }
+    expect(await testUpstream({ data })).toEqual(error)
+    expect(await updateUpstream({ data })).toEqual(error)
+  }
+  expect(requests).toHaveLength(0)
+  expect(unwrap(await listUpstreams())).toEqual([saved])
+})
+
+it('reuses credentials at equivalent URLs and accepts replacements or removal elsewhere', async () => {
+  const { id } = unwrap(await createUpstream({ data: { ...details, ...secrets } }))
+  const requests = fakeUpstreams()
+  const same = { ...details, id, url: 'https://AA.test:443/mcp' }
+  expect(unwrap(await updateUpstream({ data: same })).hasToken).toBe(true)
+  expect(unwrap(await testUpstream({ data: { id, url: address } })).ok).toBe(true)
+  expect(requests[0].headers.get('Authorization')).toBe('Bearer token-secret')
+  expect(requests[0].headers.get('X-Key')).toBe('header-secret')
+
+  for (const { url, token, headers } of [
+    { url: 'https://other.test/mcp', token: 'fresh', headers: [{ name: 'X-Key', value: 'fresh-key' }] },
+    { url: 'https://public.test/mcp', token: '', headers: [] },
+  ]) {
+    const data = { ...details, id, url, token, headers }
+    requests.length = 0
+    expect(unwrap(await testUpstream({ data })).ok).toBe(true)
+    expect(unwrap(await updateUpstream({ data })).url).toBe(url)
+    expect(unwrap(await testUpstream({ data: { id } })).ok).toBe(true)
+    for (const request of requests) {
+      expect(request.url).toBe(url)
+      expect(request.headers.get('Authorization')).toBe(token ? 'Bearer fresh' : null)
+      expect(request.headers.get('X-Key')).toBe(headers[0]?.value ?? null)
+      expect(request.headers.has('X-Drop')).toBe(false)
+    }
+  }
 })
 
 it('uses a saved sign-in for MCP and form tests only at the original URL', async () => {
@@ -744,6 +899,11 @@ it('streams progress and log messages during a tool call and accepts an app tool
     content: [{ text: 'aa:slow' }],
   })
   expect((await rpc('tools/call', { name: 'last' })).error).toBeDefined()
+  expect(await records()).toMatchObject([
+    { upstreamId: 'aa', tool: 'slow', outcome: 'ok' },
+    { upstreamId: 'aa', tool: 'slow', outcome: 'ok' },
+    { upstreamId: null, tool: 'last', outcome: 'failed' },
+  ])
 })
 
 it('relays list changes and subscribed resource updates on the event stream', async () => {

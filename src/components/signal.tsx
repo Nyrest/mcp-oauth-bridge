@@ -8,21 +8,21 @@ import { getLocale } from '@/paraglide/runtime.js'
 import type { UpstreamView } from '@/server/types'
 import { Mark } from './brand'
 
-export function useCopy() {
+export function useCopy(kind: 'link' | 'text' = 'link') {
   const [copied, setCopied] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
-  async function copy(link: string) {
+  async function copy(value: string) {
     try {
-      await navigator.clipboard.writeText(link)
+      await navigator.clipboard.writeText(value)
       clearTimeout(timer.current)
       setCopied(true)
       timer.current = setTimeout(() => setCopied(false), 1500)
       if (matchMedia('(max-width: 767px)').matches) {
-        toast.success(m.servers_copied())
+        toast.success(kind === 'link' ? m.servers_copied() : m.common_copied())
       }
     } catch {
-      toast.error(m.errors_copy())
+      toast.error(kind === 'link' ? m.errors_copy() : m.errors_copy_text())
     }
   }
   return { copied, copy }

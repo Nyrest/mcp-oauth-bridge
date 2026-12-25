@@ -1,11 +1,18 @@
+import { MAX_BATCH_SIZE, readRequestBody } from '@modelcontextprotocol/sdk/server/requestBody.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import { ErrorCode, isInitializeRequest, isJSONRPCRequest } from '@modelcontextprotocol/sdk/types.js'
-import { and, eq, sql } from 'drizzle-orm'
+import {
+  ErrorCode,
+  isInitializeRequest,
+  isJSONRPCRequest,
+} from '@modelcontextprotocol/sdk/types.js'
+import { waitUntil } from 'cloudflare:workers'
+import { eq, sql } from 'drizzle-orm'
 import { getAppSecret } from '../crypto'
 import { getDb } from '../db'
 import { upstream } from '../db/schema'
 import { verifyMcpRequest } from '../mcp-auth'
 import { createBridge, logFailure } from './bridge'
+import { trackCalls } from './call-log'
 import {
   loadSubscriptions,
   readExtensions,
@@ -32,7 +39,7 @@ function jsonRpcError(status: number, code: number, message: string) {
 /** Keeps upstream connections open until the response body has been fully sent or dropped. */
 function finishWith(
   response: Response,
-  cleanup: () => Promise<void>,
+  cleanup: (canceled?: boolean) => Promise<void>,
   lifetimeMs?: number,
 ): Response {
   if (!response.body) {
@@ -45,9 +52,9 @@ function finishWith(
       : setTimeout(() => {
           reader.cancel().catch(() => undefined)
         }, lifetimeMs)
-  const done = async () => {
+  const done = async (canceled = false) => {
     clearTimeout(timer)
-    await cleanup()
+    await cleanup(canceled)
   }
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -69,14 +76,14 @@ function finishWith(
       }
     },
     async cancel(reason) {
-      await reader.cancel(reason).catch(() => undefined)
-      await done()
+      await Promise.all([done(true), reader.cancel(reason).catch(() => undefined)])
     },
   })
   return new Response(body, { status: response.status, headers: response.headers })
 }
 
 export async function handleMcp(request: Request, slug?: string) {
+  const startedAt = Date.now()
   if (!getAppSecret()) {
     return new Response('Service unavailable', { status: 503 })
   }
@@ -101,24 +108,44 @@ export async function handleMcp(request: Request, slug?: string) {
     target.kind === 'single'
       ? eq(upstream.slug, target.slug)
       : sql`${upstream.id} IN (SELECT value FROM json_each(${JSON.stringify(target.upstreamIds)}))`
-  const rows = await getDb()
-    .select()
-    .from(upstream)
-    .where(and(eq(upstream.enabled, true), selected))
-  if (target.kind === 'single' && rows.length === 0) {
-    return notFound()
-  }
+  const merged = target.kind === 'unified' && target.upstreamIds.length > 1
+  const selectedRows = access.missing ? [] : await getDb().select().from(upstream).where(selected)
+  const rows = selectedRows.filter((row) => row.enabled)
+  const unavailable = target.kind === 'single' && rows.length === 0
 
   let message: unknown
   if (!events) {
-    if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) {
-      return jsonRpcError(413, ErrorCode.InvalidRequest, 'Request too large')
-    }
     try {
-      message = await request.json()
+      const body = await readRequestBody(request, MAX_BODY_BYTES)
+      if (body.tooLarge) {
+        return unavailable
+          ? notFound()
+          : jsonRpcError(413, ErrorCode.InvalidRequest, 'Request too large')
+      }
+      message = JSON.parse(body.text)
+      if (Array.isArray(message) && message.length > MAX_BATCH_SIZE) {
+        return unavailable
+          ? notFound()
+          : jsonRpcError(400, ErrorCode.InvalidRequest, 'Batch too large')
+      }
     } catch {
+      if (unavailable) {
+        return notFound()
+      }
       return jsonRpcError(400, ErrorCode.ParseError, 'Parse error')
     }
+  }
+  const calls = trackCalls(
+    message,
+    startedAt,
+    access.clientId,
+    selectedRows,
+    merged,
+    request.signal,
+  )
+  if (unavailable) {
+    calls.end('failed')
+    return notFound()
   }
   let extensions = access.clientExtensions
   if (isInitializeRequest(message)) {
@@ -130,9 +157,14 @@ export async function handleMcp(request: Request, slug?: string) {
   const attempts = await Promise.allSettled(
     rows.map(async (row) => {
       // Event streams can lose authorization after connect has already resolved.
-      const client = await connectUpstream(connectionDetails(row), extensions, (reason) => {
-        logFailure(row.slug, 'events', reason)
-      })
+      const client = await connectUpstream(
+        connectionDetails(row),
+        extensions,
+        (reason) => {
+          logFailure(row.slug, 'events', reason)
+        },
+        request.signal,
+      )
       return { slug: row.slug, client }
     }),
   )
@@ -148,14 +180,17 @@ export async function handleMcp(request: Request, slug?: string) {
     return []
   })
 
-  // A transient failure must not change the names used to address healthy peers.
   const { server, syncSubscriptions } = createBridge(sources, {
-    merged: rows.length > 1,
+    merged,
+    onToolCall: calls.onToolCall,
     subscriptions: subscriptionStore(connectionId),
   })
   let interval: ReturnType<typeof setInterval> | undefined
   let closed: Promise<void> | undefined
-  const cleanup = () => {
+  const disconnect = () => waitUntil(cleanup(true))
+  const cleanup = (canceled = false) => {
+    request.signal.removeEventListener('abort', disconnect)
+    calls.end(canceled ? 'canceled' : 'failed')
     clearInterval(interval)
     closed ??= (async () => {
       await server.close()
@@ -172,6 +207,16 @@ export async function handleMcp(request: Request, slug?: string) {
       enableJsonResponse: !streamed,
     })
     await server.connect(transport)
+    if (calls.hasCalls) {
+      if (request.signal.aborted) {
+        await cleanup(true)
+        return new Response(null, { status: 499 })
+      }
+      request.signal.addEventListener('abort', disconnect, { once: true })
+      if (!sources.some(({ client }) => client.getServerCapabilities()?.tools)) {
+        calls.end('failed')
+      }
+    }
 
     if (events) {
       let subscribed: ReadonlySet<string> = new Set()

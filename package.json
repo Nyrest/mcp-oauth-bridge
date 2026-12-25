@@ -5,6 +5,8 @@
   "scripts": {
     "prepare": "bun run cf-typegen && paraglide-js compile --emit-ts-declarations --strategy cookie preferredLanguage baseLocale",
     "dev": "vite dev",
+    "check": "bun run typecheck && bun run lint && bun run test",
+    "prebuild": "bun run check",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",

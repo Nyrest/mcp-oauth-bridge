@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDown,
   CircleAlert,
@@ -19,27 +19,17 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Readout } from './signal'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
+import { shortName } from '@/lib/short-name'
 import * as m from '@/paraglide/messages.js'
 import { message, RequestError, testMessage, unwrap } from '@/queries/bridge'
+import { itemKeys } from '@/queries/explore'
 import { useDetectAccess, useRefreshServers, useTestServer } from '@/queries/servers'
 import { createUpstream, startUpstreamSignIn, updateUpstream } from '@/server/fns/upstreams'
 import type { AuthType, SignInSupport, UpstreamView } from '@/server/types'
 import { AppDetails } from './app-details'
 import { Field, PendingButton, showError, Spinner } from './common'
-
-function shortName(value: string) {
-  return value
-    .normalize('NFKD')
-    .replaceAll(/\p{Mark}/gu, '')
-    .toLowerCase()
-    .replace(/^[^a-z]+/, '')
-    .replaceAll(/[^a-z0-9]+/g, '-')
-    .slice(0, 32)
-    .replace(/-$/, '')
-}
 
 /** Which part of the form to open at: the token, or the owner's own app details. */
 export type FormFocus = 'token' | 'app'
@@ -82,17 +72,16 @@ type Header = { id: string; name: string; saved?: string }
 export function ServerForm({
   server,
   focus,
-  opener,
   origin,
-  close,
+  onSaved,
 }: {
   server?: UpstreamView
   focus?: FormFocus
-  opener: HTMLButtonElement | null
   origin: string
-  close: () => void
+  // Called before leaving to sign in too, so coming back lands on the saved server.
+  onSaved: (saved: UpstreamView) => Promise<void>
 }) {
-  const tokenInput = useRef<HTMLInputElement>(null)
+  const client = useQueryClient()
   const form = useRef<HTMLFormElement>(null)
   const [name, setName] = useState(server?.name ?? '')
   const [url, setUrl] = useState(server?.url ?? '')
@@ -129,6 +118,10 @@ export function ServerForm({
       : undefined
   const keepsSignIn =
     signInState === 'connected' && (showApp ? clientId.trim() : '') === savedClientId
+  // Saved secrets are only for the saved address. A different one needs them again.
+  const moved = server !== undefined && URL.parse(address)?.href !== URL.parse(server.url)?.href
+  const tokenNeeded = moved && server.hasToken && authType === 'token' && !removeToken
+  const headersNeeded = moved && headers.some((row) => row.saved && row.name === row.saved)
   // A new server is saved before the owner leaves to sign in. Later tries update that one.
   const [savedId, setSavedId] = useState(server?.id)
 
@@ -172,12 +165,16 @@ export function ServerForm({
       authType: access,
       client: access === 'oauth' ? appDetails : undefined,
       token: access === 'oauth' ? undefined : savedToken,
-      headers: headersEdited
-        ? headers.map((row) => {
-            const value = String(data.get('value-' + row.id) ?? '')
-            return { name: row.name.trim(), value: row.name === row.saved && !value ? null : value }
-          })
-        : undefined,
+      headers:
+        headersEdited || headersNeeded
+          ? headers.map((row) => {
+              const value = String(data.get('value-' + row.id) ?? '')
+              return {
+                name: row.name.trim(),
+                value: row.name === row.saved && !value ? null : value,
+              }
+            })
+          : undefined,
     }
   }
   const test = useTestServer(() => ({ ...connection(), id: server?.id }), 'inline')
@@ -230,16 +227,15 @@ export function ServerForm({
     onSuccess: async ({ saved, signIn }) => {
       if (signIn) {
         toast.message(m.servers_sign_in_opening())
-        close()
+        await onSaved(saved)
         window.location.assign(signIn.url)
         return
       }
       await refresh()
       toast.success(server ? m.common_saved() : m.servers_added())
-      close()
-      if (!server) {
-        test.mutate(saved.id)
-      }
+      await onSaved(saved)
+      // The new details may lead to a different server or account.
+      await client.resetQueries({ queryKey: itemKeys.detail(saved.id) })
     },
   })
   const pending = test.isPending || save.isPending
@@ -260,12 +256,11 @@ export function ServerForm({
     setHeadersEdited(true)
     setHeaders(next)
   }
-  const title = server?.name ?? m.servers_add()
-  const content = (
+  return (
     <form
       method="post"
       ref={form}
-      className="flex min-h-0 flex-1 flex-col"
+      className="panel"
       onChange={reset}
       onSubmit={(event) => {
         event.preventDefault()
@@ -275,15 +270,8 @@ export function ServerForm({
         }
       }}
     >
-      <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">
-        <fieldset className="grid min-w-0 gap-5 pt-1" inert={pending}>
-          <Field
-            label={m.common_name()}
-            placeholder={m.server_form_name_example()}
-            required
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
+      <div className="p-5 md:p-7">
+        <fieldset className="grid min-w-0 gap-5" inert={pending}>
           <Field
             label={m.server_form_address()}
             placeholder={m.server_form_address_example()}
@@ -291,6 +279,7 @@ export function ServerForm({
             autoComplete="off"
             inputMode="url"
             required
+            autoFocus={!server}
             value={url}
             className="font-mono"
             onBlur={(event) => {
@@ -309,6 +298,13 @@ export function ServerForm({
               setAppRequired(false)
             }}
             error={addressError}
+          />
+          <Field
+            label={m.common_name()}
+            placeholder={m.server_form_name_example()}
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
           />
           <div className="grid gap-2">
             <h3 id="access" className="mono-label">
@@ -385,7 +381,7 @@ export function ServerForm({
               <div className="relative">
                 <Input
                   id="token"
-                  ref={tokenInput}
+                  autoFocus={focus === 'token'}
                   name="token"
                   value={token}
                   onChange={(event) => {
@@ -397,8 +393,9 @@ export function ServerForm({
                   className="pe-10"
                   disabled={removeToken}
                   autoComplete="new-password"
+                  required={tokenNeeded}
                   placeholder={
-                    server?.hasToken && !removeToken && !server.tokenUnreadable
+                    server?.hasToken && !moved && !removeToken && !server.tokenUnreadable
                       ? m.server_form_saved()
                       : undefined
                   }
@@ -418,9 +415,11 @@ export function ServerForm({
               <p className="hint">
                 {removeToken
                   ? m.server_form_removing()
-                  : support?.kind === 'token'
-                    ? m.server_form_token_help()
-                    : m.server_form_token_optional()}
+                  : tokenNeeded
+                    ? m.server_form_token_again()
+                    : support?.kind === 'token'
+                      ? m.server_form_token_help()
+                      : m.server_form_token_optional()}
               </p>
               {server?.tokenUnreadable && !removeToken && (
                 <p className="text-sm text-destructive">{m.servers_token_needed()}</p>
@@ -440,7 +439,7 @@ export function ServerForm({
               )}
             </div>
           )}
-          <Collapsible open={options} onOpenChange={setOptions}>
+          <Collapsible open={options || headersNeeded} onOpenChange={setOptions}>
             <CollapsibleTrigger
               type="button"
               className="under group flex min-h-11 items-center gap-1 text-sm font-semibold"
@@ -468,6 +467,7 @@ export function ServerForm({
               />
               <div className="grid gap-2">
                 <h3 className="mono-label">{m.server_form_headers()}</h3>
+                {headersNeeded && <p className="hint">{m.server_form_headers_again()}</p>}
                 {headers.map((row) => (
                   <div key={row.id} className="flex items-center gap-2">
                     <Input
@@ -488,13 +488,14 @@ export function ServerForm({
                       autoComplete="new-password"
                       name={'value-' + row.id}
                       aria-label={m.server_form_header_value()}
+                      required={headersNeeded && row.name === row.saved}
                       value={headerValues[row.id] ?? ''}
                       onChange={(event) => {
                         setHeadersEdited(true)
                         setHeaderValues({ ...headerValues, [row.id]: event.target.value })
                       }}
                       placeholder={
-                        row.name === row.saved ? m.common_saved() : m.server_form_header_value()
+                        row.name === row.saved && !moved ? m.common_saved() : m.server_form_header_value()
                       }
                     />
                     <Button
@@ -547,7 +548,7 @@ export function ServerForm({
           </Alert>
         )}
       </div>
-      <div className="flex flex-col-reverse gap-3 border-t p-5 sm:flex-row sm:justify-between sm:px-6">
+      <div className="flex flex-col-reverse gap-3 border-t-2 border-frame p-5 sm:flex-row sm:justify-between md:px-7">
         {(authType === 'token' || keepsSignIn) && (
           <PendingButton
             disabled={pending}
@@ -556,6 +557,10 @@ export function ServerForm({
             pending={test.isPending}
             onClick={() => {
               save.reset()
+              // Point at what is missing instead of trying without it.
+              if ((tokenNeeded || headersNeeded) && !form.current?.reportValidity()) {
+                return
+              }
               test.mutate()
             }}
           >
@@ -567,43 +572,5 @@ export function ServerForm({
         </PendingButton>
       </div>
     </form>
-  )
-
-  function onOpenChange(open: boolean) {
-    if (!pending && !open) {
-      close()
-    }
-  }
-  return (
-    <Sheet open onOpenChange={onOpenChange}>
-      <SheetContent
-        className="server-form"
-        aria-describedby={undefined}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault()
-          const target =
-            opener?.isConnected && !opener.disabled
-              ? opener
-              : document.querySelector<HTMLElement>('main h1')
-          target?.focus()
-        }}
-        onOpenAutoFocus={(event) => {
-          if (focus === 'token') {
-            event.preventDefault()
-            tokenInput.current?.focus()
-          }
-        }}
-      >
-        <div className="border-b p-5 pe-14 sm:ps-6">
-          <p className="mono-label mb-2 text-muted-foreground">
-            {server ? m.server_form_edit() : m.server_form_new()}
-          </p>
-          <SheetTitle className="display truncate py-1 text-3xl sm:text-4xl" title={title}>
-            {title}
-          </SheetTitle>
-        </div>
-        {content}
-      </SheetContent>
-    </Sheet>
   )
 }

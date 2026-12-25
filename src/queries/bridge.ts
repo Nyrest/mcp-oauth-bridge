@@ -15,6 +15,7 @@ const errors = {
   invalid_url: m.errors_invalid_url,
   invalid_input: m.errors_invalid_input,
   app_details_needed: m.errors_app_details,
+  credentials_needed: m.errors_credentials_needed,
   sign_in_unavailable: m.errors_sign_in_unavailable,
 } satisfies Record<ErrorCode, () => string>
 

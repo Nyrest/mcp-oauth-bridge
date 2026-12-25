@@ -22,8 +22,10 @@ import {
   UnsubscribeRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 import type {
+  CallToolResult,
   ContentBlock,
   LoggingMessageNotification,
+  RequestId,
   ServerCapabilities,
   ServerNotification,
 } from '@modelcontextprotocol/sdk/types.js'
@@ -40,9 +42,11 @@ import {
 } from './upstream-client'
 
 export type Upstream = { slug: string; client: Client }
+export type RoutedToolCall = { slug: string; name: string; reply: Promise<CallToolResult> }
 type Capability = 'tools' | 'prompts' | 'resources' | 'completions'
 type Separator = '__' | '+'
 type Extra = {
+  requestId: RequestId
   signal: AbortSignal
   _meta?: { progressToken?: string | number }
   sendNotification: (notification: ServerNotification) => Promise<void>
@@ -153,7 +157,11 @@ function requestOptions(extra: Extra, long = false): RequestOptions {
 
 export function createBridge(
   upstreams: Upstream[],
-  options: { merged?: boolean; subscriptions?: SubscriptionStore } = {},
+  options: {
+    merged?: boolean
+    subscriptions?: SubscriptionStore
+    onToolCall?: (id: RequestId, call: RoutedToolCall | null) => void
+  } = {},
 ) {
   const merged = options.merged ?? upstreams.length > 1
   const capabilities = mergeCapabilities(upstreams)
@@ -203,6 +211,9 @@ export function createBridge(
     call: (client: Client, original: string, slug: string) => Promise<T>,
   ) {
     if (!target || !supports(target.source, kind)) {
+      if (kind === 'tools') {
+        options.onToolCall?.(extra.requestId, null)
+      }
       throw new McpError(ErrorCode.InvalidParams, 'Unknown upstream or unsupported operation')
     }
     active = extra
@@ -275,11 +286,13 @@ export function createBridge(
     }))
     server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) =>
       forward('tools', await routeTool(params.name), extra, async (client, name, slug) => {
-        const result = await client.request(
+        const reply = client.request(
           { method: 'tools/call', params: { ...params, name } },
           CallToolResultSchema,
           requestOptions(extra, true),
         )
+        options.onToolCall?.(extra.requestId, { slug, name, reply })
+        const result = await reply
         if (!merged) {
           return result
         }

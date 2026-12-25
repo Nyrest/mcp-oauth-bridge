@@ -16,7 +16,7 @@ type Connection = {
   headers: Record<string, string>
   renew?: (rejected: string) => Promise<string | null>
 }
-type ConnectionInput = Connection | Promise<Connection | 'signed_out' | null>
+export type ConnectionInput = Connection | Promise<Connection | 'signed_out' | null>
 type StreamFailure = (reason: 'signed_out' | 'unreachable') => void
 type Failure = Extract<TestResult, { ok: false }>['reason']
 
@@ -162,11 +162,18 @@ export async function connectUpstream(
   input: ConnectionInput,
   extensions?: ClientExtensions,
   onStreamFailure?: StreamFailure,
+  signal?: AbortSignal,
 ) {
   // One deadline for credentials, initialization and any SSE fallback. A late
   // renewal can still finish in the object, without opening a late connection.
   let timer: ReturnType<typeof setTimeout> | undefined
+  let abort: (() => void) | undefined
   const deadline = new Promise<never>((_, reject) => {
+    if (signal) {
+      signal.throwIfAborted()
+      abort = () => reject(new DOMException('Disconnected', 'AbortError'))
+      signal.addEventListener('abort', abort, { once: true })
+    }
     timer = setTimeout(
       () => reject(new DOMException('Timed out', 'TimeoutError')),
       operation.timeout,
@@ -174,6 +181,7 @@ export async function connectUpstream(
   })
   try {
     const connection = await Promise.race([input, deadline])
+    signal?.throwIfAborted()
     if (connection === 'signed_out') {
       throw new SignedOutError()
     }
@@ -183,6 +191,9 @@ export async function connectUpstream(
     return await initialize(connection, deadline, extensions, onStreamFailure)
   } finally {
     clearTimeout(timer)
+    if (abort) {
+      signal?.removeEventListener('abort', abort)
+    }
   }
 }
 
@@ -261,37 +272,37 @@ async function allPages<T>(
   return items
 }
 
-export function tools(client: Client) {
+export function tools(client: Client, signal?: AbortSignal) {
   return allPages(async (cursor) => {
     // Skip Client.listTools' dynamic compilation of upstream output schemas on Workers.
     const { tools, nextCursor } = await client.request(
       { method: 'tools/list', params: { cursor } },
       ListToolsResultSchema,
-      operation,
+      { ...operation, signal },
     )
     return { items: tools, nextCursor }
   })
 }
 
-export function prompts(client: Client) {
+export function prompts(client: Client, signal?: AbortSignal) {
   return allPages(async (cursor) => {
-    const { prompts, nextCursor } = await client.listPrompts({ cursor }, operation)
+    const { prompts, nextCursor } = await client.listPrompts({ cursor }, { ...operation, signal })
     return { items: prompts, nextCursor }
   })
 }
 
-export function resources(client: Client) {
+export function resources(client: Client, signal?: AbortSignal) {
   return allPages(async (cursor) => {
-    const { resources, nextCursor } = await client.listResources({ cursor }, operation)
+    const { resources, nextCursor } = await client.listResources({ cursor }, { ...operation, signal })
     return { items: resources, nextCursor }
   })
 }
 
-export function templates(client: Client) {
+export function templates(client: Client, signal?: AbortSignal) {
   return allPages(async (cursor) => {
     const { resourceTemplates, nextCursor } = await client.listResourceTemplates(
       { cursor },
-      operation,
+      { ...operation, signal },
     )
     return { items: resourceTemplates, nextCursor }
   })

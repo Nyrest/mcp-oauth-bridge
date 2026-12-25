@@ -1,6 +1,6 @@
-import { Loader2 } from 'lucide-react'
+import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useId } from 'react'
-import { useHydrated } from '@tanstack/react-router'
+import { Link, useHydrated } from '@tanstack/react-router'
 import type { ComponentProps, ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
@@ -166,6 +166,18 @@ export function PageHeader({
       </div>
       {children}
     </div>
+  )
+}
+
+export function BackLink() {
+  return (
+    <Link
+      to="/"
+      className="mono-label large under inline-flex min-h-11 items-center gap-2 text-muted-foreground"
+    >
+      <ArrowLeft className="size-4" aria-hidden />
+      {m.nav_servers()}
+    </Link>
   )
 }
 export function LoadingRows() {

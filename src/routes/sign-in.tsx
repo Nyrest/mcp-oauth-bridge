@@ -20,7 +20,10 @@ function signedIn(data: object) {
   if (
     next &&
     next.origin === window.location.origin &&
-    ['/', '/apps', '/settings', '/oauth/consent'].includes(next.pathname)
+    (['/', '/add', '/import', '/apps', '/activity', '/settings', '/oauth/consent'].includes(
+      next.pathname,
+    ) ||
+      next.pathname.startsWith('/servers/'))
   ) {
     window.location.replace(next.href)
   } else {
