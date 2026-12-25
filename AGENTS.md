@@ -89,6 +89,7 @@ Need another key later? Add a label — never a new secret.
   - Tools and prompts: `{slug}__{name}`.
   - Resources: rewrite URIs to a bridge-owned form that encodes the slug, and map back on read.
   - Route each call to the right upstream by its prefix; strip the prefix before forwarding.
+  - Connect only to the upstreams a request names by prefix, and to none for pings and notifications. Lists, `initialize`, event streams and unprefixed tool names need all of them.
   - If one upstream fails, keep serving the others and log the failure.
   - MCP Apps: rewrite `ui://` links in tool `_meta` like resource URIs. A tool called by its unprefixed name is accepted when exactly one selected upstream has it (apps call their own tools that way).
 - **Pass-through, both modes:** merge upstream capabilities (incl. `listChanged`, `subscribe`, `logging`) and `capabilities.extensions`; forward `instructions` (merged: one section per slug). Extensions the client declares at `initialize` are saved on its connection and declared to upstreams on every later request.

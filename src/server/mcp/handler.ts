@@ -5,6 +5,7 @@ import {
   isInitializeRequest,
   isJSONRPCRequest,
 } from '@modelcontextprotocol/sdk/types.js'
+import type { JSONRPCRequest } from '@modelcontextprotocol/sdk/types.js'
 import { waitUntil } from 'cloudflare:workers'
 import { eq, sql } from 'drizzle-orm'
 import { mergeDisabledItems, parseDisabledItems } from '@/lib/disabled-items'
@@ -21,7 +22,7 @@ import {
   subscriptionStore,
 } from './connection-state'
 import { connectionDetails } from './credentials'
-import { slugError } from './naming'
+import { parsePrefix, slugError } from './naming'
 import { connectUpstream, failureReason, UnreadableCredentialsError } from './upstream-client'
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -35,6 +36,46 @@ function notFound() {
 
 function jsonRpcError(status: number, code: number, message: string) {
   return Response.json({ jsonrpc: '2.0', id: null, error: { code, message } }, { status })
+}
+
+/** The prefixed name or address a request is aimed at, or null if it isn't aimed at one server. */
+function routedSlug({ method, params }: JSONRPCRequest) {
+  const { name, uri, ref } = params ?? {}
+  let value: unknown
+  let separator: '__' | '+' = '__'
+  if (method === 'tools/call' || method === 'prompts/get') {
+    value = name
+  } else if (method === 'resources/read' || method === 'resources/subscribe') {
+    value = uri
+    separator = '+'
+  } else if (method === 'completion/complete' && typeof ref === 'object' && ref !== null) {
+    if ('name' in ref) {
+      value = ref.name
+    } else if ('uri' in ref) {
+      value = ref.uri
+      separator = '+'
+    }
+  }
+  return typeof value === 'string' ? (parsePrefix(value, separator)?.slug ?? null) : null
+}
+
+/** The only servers a message needs, or null for all of them, so a slow one can't hold up the rest. */
+function neededSlugs(message: unknown, merged: boolean, selected: ReadonlySet<string>) {
+  const needed = new Set<string>()
+  const messages: unknown[] = Array.isArray(message) ? message : [message]
+  for (const item of messages) {
+    // The bridge answers pings and takes notifications itself.
+    if (!isJSONRPCRequest(item) || item.method === 'ping') {
+      continue
+    }
+    const slug = merged ? routedSlug(item) : null
+    // An unknown prefix may be part of a tool's own name, which is looked up on every server.
+    if (slug === null || !selected.has(slug)) {
+      return null
+    }
+    needed.add(slug)
+  }
+  return needed
 }
 
 /** Keeps upstream connections open until the response body has been fully sent or dropped. */
@@ -155,8 +196,12 @@ export async function handleMcp(request: Request, slug?: string) {
     await saveExtensions(connectionId, extensions)
   }
 
+  const needed = events
+    ? null
+    : neededSlugs(message, merged, new Set(selectedRows.map((row) => row.slug)))
+  const targets = needed ? rows.filter((row) => needed.has(row.slug)) : rows
   const attempts = await Promise.allSettled(
-    rows.map(async (row) => {
+    targets.map(async (row) => {
       // Event streams can lose authorization after connect has already resolved.
       const client = await connectUpstream(
         connectionDetails(row),
@@ -184,12 +229,13 @@ export async function handleMcp(request: Request, slug?: string) {
       attempt.reason instanceof UnreadableCredentialsError
         ? 'unreadable_credentials'
         : failureReason(attempt.reason)
-    logFailure(rows[index].slug, 'connect', reason)
+    logFailure(targets[index].slug, 'connect', reason)
     return []
   })
 
   const { server, syncSubscriptions } = createBridge(sources, {
     merged,
+    routed: needed !== null,
     onToolCall: calls.onToolCall,
     subscriptions: subscriptionStore(connectionId),
   })

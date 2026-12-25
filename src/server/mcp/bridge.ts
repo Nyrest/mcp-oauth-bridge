@@ -195,12 +195,21 @@ export function createBridge(
   upstreams: Upstream[],
   options: {
     merged?: boolean
+    /** Only the servers this request needs are connected, so it must not be an `initialize`. */
+    routed?: boolean
     subscriptions?: SubscriptionStore
     onToolCall?: (id: RequestId, call: RoutedToolCall | null) => void
   } = {},
 ) {
   const merged = options.merged ?? upstreams.length > 1
   const capabilities = mergeCapabilities(upstreams)
+  if (options.routed) {
+    // Keep every handler, so an unavailable server gives a clear error and not "Method not found".
+    capabilities.tools ??= {}
+    capabilities.prompts ??= {}
+    capabilities.completions ??= {}
+    capabilities.resources = { ...capabilities.resources, subscribe: true }
+  }
   if (!options.subscriptions && capabilities.resources) {
     capabilities.resources.subscribe = false
   }

@@ -547,6 +547,78 @@ it.each(['list', 'connect'] as const)('keeps healthy names stable on %s failure'
   expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive detail')
 })
 
+it('connects only to the server a request is aimed at, even while another one hangs', async () => {
+  await seed()
+  const fake = fakeUpstreams(undefined, true)
+  const upstreamFetch = globalThis.fetch
+  vi.stubGlobal('fetch', (url: URL, init: RequestInit) =>
+    new URL(url).hostname === 'bb.test' ? new Promise(() => {}) : upstreamFetch(url, init),
+  )
+  const hosts = () => new Set(fake.requests.splice(0).map((r) => new URL(r.url).hostname))
+  const argument = { name: 'query', value: '' }
+  for (const [method, params] of [
+    ['tools/call', { name: 'aa__search__all' }],
+    ['prompts/get', { name: 'aa__start' }],
+    ['resources/read', { uri: 'aa+' + resource }],
+    ['completion/complete', { argument, ref: { type: 'ref/prompt', name: 'aa__start' } }],
+    ['completion/complete', { argument, ref: { type: 'ref/resource', uri: 'aa+' + template } }],
+  ] as const) {
+    expect((await rpc(method, params)).result).toBeDefined()
+  }
+  expect(hosts()).toEqual(new Set(['aa.test']))
+})
+
+it('contacts no server for pings, notifications or a server that is off', async () => {
+  await seed()
+  const fake = fakeUpstreams()
+  expect((await rpc('ping')).result).toEqual({})
+  const response = await handleMcp(
+    new Request('https://bridge.test/mcp', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    }),
+  )
+  expect(response.status).toBe(202)
+  for (const [method, params] of [
+    ['tools/call', { name: 'off__last' }],
+    ['prompts/get', { name: 'off__start' }],
+    ['resources/read', { uri: 'off+x://y' }],
+    ['resources/subscribe', { uri: 'off+x://y' }],
+  ] as const) {
+    expect((await rpc(method, params)).error).toMatchObject({ code: ErrorCode.InvalidParams })
+  }
+  expect(fake.requests).toHaveLength(0)
+})
+
+it('connects to every server a batch names, and to all of them for an unprefixed tool', async () => {
+  await seed()
+  const fake = fakeUpstreams(undefined, true)
+  const hosts = () => new Set(fake.requests.splice(0).map((r) => new URL(r.url).hostname))
+  const both = new Set(['aa.test', 'bb.test'])
+  const response = await handleMcp(
+    new Request('https://bridge.test/mcp', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(
+        ['aa__search__all', 'bb__search__all'].map((name, id) => ({
+          jsonrpc: '2.0', id, method: 'tools/call', params: { name },
+        })),
+      ),
+    }),
+  )
+  await response.text()
+  expect(hosts()).toEqual(both)
+  expect((await rpc('tools/call', { name: 'slow' })).result).toBeDefined()
+  expect(hosts()).toEqual(both)
+})
+
 it('returns a plain 503 before auth when the deployment secret is missing', async () => {
   const previous = bindings.APP_SECRET
   const guard = vi.mocked(verifyMcpRequest).mockClear()
