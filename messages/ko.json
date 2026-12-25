@@ -444,5 +444,7 @@
   "call_log_no_limit": "제한 없음",
   "call_log_range": "{min}~{max}",
   "call_log_usage": "사용 중: 기록 {count}개, {size}",
-  "call_log_shorter_help": "새 한도를 넘는 기록은 지금 바로 삭제됩니다."
+  "call_log_shorter_help": "새 한도를 넘는 기록은 지금 바로 삭제됩니다.",
+  "server_form_scope": "권한(scope)",
+  "server_form_scope_help": "비워 두면 서버가 권장하는 권한을 사용합니다. 여러 개는 공백으로 구분하세요. 변경하면 다시 로그인해야 합니다."
 }

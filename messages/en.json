@@ -449,5 +449,7 @@
   "call_log_no_limit": "No limit",
   "call_log_range": "From {min} to {max}",
   "call_log_usage": "In use: {count} records, {size}",
-  "call_log_shorter_help": "Records beyond the new limits will be deleted now."
+  "call_log_shorter_help": "Records beyond the new limits will be deleted now.",
+  "server_form_scope": "Permissions (scope)",
+  "server_form_scope_help": "Leave empty to ask for what the server suggests. Separate several with spaces. Changing this means signing in again."
 }

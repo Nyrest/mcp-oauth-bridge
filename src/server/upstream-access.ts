@@ -49,6 +49,7 @@ export async function getSignIn(id: string): Promise<UpstreamSignIn> {
     state: unreadable ? 'expired' : (row?.status ?? 'signed_out'),
     clientId: client?.kind === 'manual' ? client.id : null,
     hasClientSecret: client?.kind === 'manual' && !!client.secret,
+    scope: (client?.kind === 'manual' && client.scope) || null,
   }
 }
 

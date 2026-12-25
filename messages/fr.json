@@ -454,5 +454,7 @@
   "call_log_no_limit": "Sans limite",
   "call_log_range": "De {min} à {max}",
   "call_log_usage": "Utilisé : {count} entrées, {size}",
-  "call_log_shorter_help": "Les entrées au-delà des nouvelles limites seront supprimées maintenant."
+  "call_log_shorter_help": "Les entrées au-delà des nouvelles limites seront supprimées maintenant.",
+  "server_form_scope": "Autorisations (scope)",
+  "server_form_scope_help": "Laissez vide pour demander ce que le serveur suggère. Séparez-en plusieurs par des espaces. Toute modification demande de se reconnecter."
 }

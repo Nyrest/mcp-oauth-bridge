@@ -188,6 +188,49 @@ it('registers, requests PKCE and offline access, exchanges the code, and reuses 
   expect(registrations()).toHaveLength(3)
 })
 
+it('asks Google for a refresh token, and for the scope the owner chose', async () => {
+  const google = 'https://accounts.google.com'
+  vi.stubGlobal('fetch', async (address: URL | string) => {
+    switch (String(address)) {
+      case url:
+        return new Response('open to look around')
+      case 'https://mcp.test/.well-known/oauth-protected-resource/mcp':
+        return Response.json({
+          resource: url,
+          authorization_servers: [google + '/'],
+          scopes_supported: ['full'],
+        })
+      case google + '/.well-known/oauth-authorization-server':
+        return Response.json({
+          ...metadata,
+          issuer: google,
+          authorization_endpoint: google + '/o/oauth2/v2/auth',
+          scopes_supported: undefined,
+        })
+      default:
+        return new Response(null, { status: 404 })
+    }
+  })
+  const app = { kind: 'manual', id: 'app', secret: 'private' } as const
+  for (const [scope, expected] of [
+    [undefined, 'full'],
+    ['one two', 'one two'],
+  ]) {
+    const { url: login, client } = await beginAuthorization(url, origin, 'state', { ...app, scope })
+    expect(Object.fromEntries(new URL(login).searchParams)).toMatchObject({
+      access_type: 'offline',
+      prompt: 'consent',
+      scope: expected,
+    })
+    expect(client.scope).toBe(scope)
+  }
+  provider()
+  const other = await beginAuthorization(url, origin, 'state', { ...app, scope: 'one' })
+  const params = new URL(other.url).searchParams
+  expect(params.has('access_type')).toBe(false)
+  expect(params.get('scope')).toBe('one')
+})
+
 it('requests manual details when registration is unavailable or refused', async () => {
   provider()
   await expect(beginAuthorization(url, origin, 'state', null)).rejects.toThrow(AppDetailsNeededError)

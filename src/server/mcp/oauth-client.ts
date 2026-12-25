@@ -25,6 +25,8 @@ export const clientSchema = z.object({
   issuer: z.string().optional(),
   redirectUri: z.string().optional(),
   method: z.string().optional(),
+  // Set only when the owner chose what access to ask for.
+  scope: z.string().optional(),
 })
 export const serverSchema = z.object({
   issuer: z.string(),
@@ -291,6 +293,8 @@ async function identify(
   }
 }
 
+const googleIssuer = 'https://accounts.google.com'
+
 export async function beginAuthorization(
   url: string,
   origin: string,
@@ -307,9 +311,15 @@ export async function beginAuthorization(
     clientInformation: { client_id: client.id },
     redirectUrl: origin + SIGN_IN_CALLBACK_PATH,
     resource: server.resource,
-    scope: server.scope,
+    scope: client.scope ?? server.scope,
     state,
   })
+  if (server.issuer === googleIssuer) {
+    // Google leaves these out of its metadata. Without them it gives no refresh token, or gives
+    // one only the first time, and access ends after an hour.
+    authorizationUrl.searchParams.set('access_type', 'offline')
+    authorizationUrl.searchParams.set('prompt', 'consent')
+  }
   return { url: authorizationUrl.href, server, client, verifier: codeVerifier }
 }
 

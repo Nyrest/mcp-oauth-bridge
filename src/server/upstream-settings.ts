@@ -33,11 +33,19 @@ async function replacementClient(
     // An explicit null means automatic setup. Keep a usable automatic registration.
     return reset || manual || (saved && !client) ? null : undefined
   }
+  const same = manual?.id === input.id ? manual : null
+  const scope =
+    input.scope === undefined
+      ? same?.scope
+      : input.scope.split(/\s+/).filter(Boolean).join(' ') || undefined
   // Re-entering a secret (even the same value) authorizes a fresh issuer binding.
-  if (manual?.id === input.id && (input.secret === undefined || (!input.secret && !manual.secret))) {
+  if (same && (input.secret === undefined || (!input.secret && !same.secret))) {
+    if (scope !== same.scope) {
+      return encrypt(JSON.stringify({ ...same, scope }))
+    }
     return reset ? saved : undefined
   }
-  const next: OAuthClient = { kind: 'manual', id: input.id, secret: input.secret || undefined }
+  const next: OAuthClient = { kind: 'manual', id: input.id, secret: input.secret || undefined, scope }
   return encrypt(JSON.stringify(next))
 }
 

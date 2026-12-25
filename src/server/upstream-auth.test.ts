@@ -196,6 +196,37 @@ it('keeps working credentials on cancel or failure, masks secrets and resets sta
   expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain('sensitive response')
 })
 
+it('keeps the secret when only the scope changes, and signs out only on a real change', async () => {
+  const save = (client: { id: string; secret?: string; scope?: string }) =>
+    object().save({ ...details, authType: 'oauth', client }, false)
+  await connect()
+  await save({ id: 'manual', scope: '  ' })
+  expect(await getSignIn(id)).toMatchObject({ state: 'connected', scope: null })
+  await save({ id: 'manual', scope: ' read  write ' })
+  expect(await getSignIn(id)).toEqual({
+    state: 'signed_out',
+    clientId: 'manual',
+    hasClientSecret: true,
+    scope: 'read write',
+  })
+  const result = await object().start(origin, 'owner')
+  const login = new URL(result.ok ? result.data.url : '')
+  expect(login.searchParams.get('scope')).toBe('read write')
+  expect(await callback(login.searchParams.get('state') ?? '')).toBe(
+    '/?signin=done&server=upstream',
+  )
+  for (const scope of [undefined, 'read write']) {
+    await save({ id: 'manual', scope })
+    expect(await getSignIn(id)).toMatchObject({ state: 'connected', scope: 'read write' })
+  }
+  await save({ id: 'manual', scope: '' })
+  expect(await getSignIn(id)).toMatchObject({
+    state: 'signed_out',
+    hasClientSecret: true,
+    scope: null,
+  })
+})
+
 it('serializes rejected tokens and retains then rotates the refresh token', async () => {
   await connect()
   expect(alarm()).toBe(now + 3_000_000)
@@ -378,6 +409,7 @@ it('invalidates pending sign-in and tokens on address changes, client changes an
     state: 'signed_out',
     clientId: 'new',
     hasClientSecret: false,
+    scope: null,
   })
   await object().save({ ...details, client: null }, false)
   await connect()

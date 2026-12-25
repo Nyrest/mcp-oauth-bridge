@@ -449,5 +449,7 @@
   "call_log_no_limit": "Kein Limit",
   "call_log_range": "{min} bis {max}",
   "call_log_usage": "Belegt: {count} Einträge, {size}",
-  "call_log_shorter_help": "Einträge über den neuen Limits werden jetzt gelöscht."
+  "call_log_shorter_help": "Einträge über den neuen Limits werden jetzt gelöscht.",
+  "server_form_scope": "Berechtigungen (Scope)",
+  "server_form_scope_help": "Leer lassen, um die vom Server vorgeschlagenen zu verwenden. Mehrere mit Leerzeichen trennen. Nach einer Änderung musst du dich neu anmelden."
 }

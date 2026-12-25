@@ -21,7 +21,18 @@ const input = z.object({
   slug: z.string(),
   url: z.string().trim(),
   authType: z.enum(['token', 'oauth']).optional(),
-  client: z.object({ id: z.string().trim().min(1), secret: z.string().optional() }).nullish(),
+  client: z
+    .object({
+      id: z.string().trim().min(1),
+      secret: z.string().optional(),
+      // RFC 6749 scope characters, with any spacing between the values.
+      scope: z
+        .string()
+        .max(4000)
+        .regex(/^[\s\u0021\u0023-\u005b\u005d-\u007e]*$/)
+        .optional(),
+    })
+    .nullish(),
   token: fieldValue.optional(),
   headers: z
     .array(

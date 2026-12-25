@@ -454,5 +454,7 @@
   "call_log_no_limit": "Sem limite",
   "call_log_range": "De {min} a {max}",
   "call_log_usage": "Em uso: {count} registros, {size}",
-  "call_log_shorter_help": "Os registros além dos novos limites serão excluídos agora."
+  "call_log_shorter_help": "Os registros além dos novos limites serão excluídos agora.",
+  "server_form_scope": "Permissões (scope)",
+  "server_form_scope_help": "Deixe vazio para pedir o que o servidor sugere. Separe várias com espaços. Se mudar, será preciso entrar de novo."
 }

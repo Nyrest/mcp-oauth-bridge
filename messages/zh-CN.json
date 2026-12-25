@@ -444,5 +444,7 @@
   "call_log_no_limit": "不限制",
   "call_log_range": "{min} 到 {max}",
   "call_log_usage": "已使用：{count} 条记录，{size}",
-  "call_log_shorter_help": "超出新上限的记录会立即删除。"
+  "call_log_shorter_help": "超出新上限的记录会立即删除。",
+  "server_form_scope": "权限范围（scope）",
+  "server_form_scope_help": "留空则使用服务器建议的权限。多个权限用空格隔开。更改后需要重新登录。"
 }

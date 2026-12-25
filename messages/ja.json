@@ -444,5 +444,7 @@
   "call_log_no_limit": "無制限",
   "call_log_range": "{min}～{max}",
   "call_log_usage": "使用中：{count} 件、{size}",
-  "call_log_shorter_help": "新しい上限を超える履歴は今すぐ削除されます。"
+  "call_log_shorter_help": "新しい上限を超える履歴は今すぐ削除されます。",
+  "server_form_scope": "権限（scope）",
+  "server_form_scope_help": "空欄にすると、サーバーが推奨する権限を使います。複数ある場合はスペースで区切ります。変更すると再度サインインが必要です。"
 }

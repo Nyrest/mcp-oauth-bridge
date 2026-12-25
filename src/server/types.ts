@@ -24,6 +24,8 @@ export type UpstreamSignIn = {
   // Set only when the owner entered their own app details.
   clientId: string | null
   hasClientSecret: boolean
+  // The access the owner chose to ask for. Null uses what the server asks for.
+  scope: string | null
 }
 
 export type UpstreamView = {
@@ -56,7 +58,9 @@ export type UpstreamInput = {
   authType?: AuthType
   // The owner's own app details. Omit to keep what is saved, or null to go back to automatic setup.
   // Omit `secret` to keep the saved one (only while `id` is unchanged); an empty string removes it.
-  client?: { id: string; secret?: string } | null
+  // `scope` is a space-separated list. Omit it to keep the saved one; an empty string goes back to
+  // what the server asks for.
+  client?: { id: string; secret?: string; scope?: string } | null
 }
 
 /** How a server lets clients in, found by asking the server itself. */

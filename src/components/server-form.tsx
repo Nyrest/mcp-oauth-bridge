@@ -108,6 +108,8 @@ export function ServerForm({
   const authType = chosen ?? (support?.kind === 'oauth' ? 'oauth' : 'token')
   const savedClientId = server?.signIn?.clientId ?? ''
   const [clientId, setClientId] = useState(savedClientId)
+  const savedScope = server?.signIn?.scope ?? ''
+  const [scope, setScope] = useState(savedScope)
   const [ownApp, setOwnApp] = useState(savedClientId !== '')
   const [appRequired, setAppRequired] = useState(focus === 'app')
   const appNeeded = appRequired || (support?.kind === 'oauth' && support.setup === 'manual')
@@ -117,7 +119,9 @@ export function ServerForm({
       ? server.signIn.state
       : undefined
   const keepsSignIn =
-    signInState === 'connected' && (showApp ? clientId.trim() : '') === savedClientId
+    signInState === 'connected' &&
+    (showApp ? clientId.trim() : '') === savedClientId &&
+    (!showApp || scope.trim() === savedScope)
   // Saved secrets are only for the saved address. A different one needs them again.
   const moved = server !== undefined && URL.parse(address)?.href !== URL.parse(server.url)?.href
   const tokenNeeded = moved && server.hasToken && authType === 'token' && !removeToken
@@ -158,7 +162,11 @@ export function ServerForm({
     const data = new FormData(form.current ?? undefined)
     const savedToken = removeToken ? '' : String(data.get('token') ?? '') || undefined
     const appDetails = showApp
-      ? { id: clientId.trim(), secret: String(data.get('client-secret') ?? '') || undefined }
+      ? {
+          id: clientId.trim(),
+          secret: String(data.get('client-secret') ?? '') || undefined,
+          scope,
+        }
       : null
     return {
       url: String(data.get('url')).trim(),
@@ -368,6 +376,8 @@ export function ServerForm({
                   required={appNeeded}
                   clientId={clientId}
                   onClientId={setClientId}
+                  scope={scope}
+                  onScope={setScope}
                   secretSaved={
                     server?.signIn?.hasClientSecret === true && clientId.trim() === savedClientId
                   }

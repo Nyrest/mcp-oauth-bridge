@@ -11,6 +11,8 @@ export function AppDetails({
   required,
   clientId,
   onClientId,
+  scope,
+  onScope,
   secretSaved,
   autoFocus,
 }: {
@@ -19,6 +21,8 @@ export function AppDetails({
   required: boolean
   clientId: string
   onClientId: (value: string) => void
+  scope: string
+  onScope: (value: string) => void
   secretSaved: boolean
   autoFocus: boolean
 }) {
@@ -71,6 +75,16 @@ export function AppDetails({
         autoComplete="new-password"
         placeholder={secretSaved ? m.server_form_client_secret_saved() : undefined}
         help={m.server_form_client_secret_help()}
+      />
+      <Field
+        label={m.server_form_scope()}
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        className="font-mono"
+        value={scope}
+        help={m.server_form_scope_help()}
+        onChange={(event) => onScope(event.target.value)}
       />
     </div>
   )
