@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { inputFields, needsJson, parseArguments, toArguments } from '@/lib/tool-input'
 import type { InputField, InputProblem } from '@/lib/tool-input'
@@ -51,11 +52,18 @@ function Description({ text }: { text: string }) {
   )
 }
 
+export type ItemToggle = {
+  enabled: boolean
+  label: string
+  onToggle: (enabled: boolean) => void
+}
+
 function Panel({
   title,
   id,
   description,
   tags,
+  toggle,
   children,
 }: {
   title?: string
@@ -63,25 +71,45 @@ function Panel({
   id: string
   description?: string
   tags?: ReactNode
+  toggle?: ItemToggle
   children: ReactNode
 }) {
   return (
     <div className="grid min-w-0 gap-5 p-5 md:p-6">
       <header className="grid gap-2">
-        <h2
-          className={
-            title
-              ? 'text-xl font-bold [overflow-wrap:anywhere]'
-              : 'font-mono text-lg font-semibold [overflow-wrap:anywhere]'
-          }
-        >
-          {title ?? id}
-        </h2>
-        {title && (
-          <p className="font-mono text-[13px] text-muted-foreground select-all [overflow-wrap:anywhere]">
-            {id}
-          </p>
-        )}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h2
+              className={
+                title
+                  ? 'text-xl font-bold [overflow-wrap:anywhere]'
+                  : 'font-mono text-lg font-semibold [overflow-wrap:anywhere]'
+              }
+            >
+              {title ?? id}
+            </h2>
+            {title && (
+              <p className="mt-1 font-mono text-[13px] text-muted-foreground select-all [overflow-wrap:anywhere]">
+                {id}
+              </p>
+            )}
+          </div>
+          {toggle && (
+            <div className="flex shrink-0 items-center gap-2 pt-0.5">
+              {!toggle.enabled && (
+                <span className="mono-label chip" data-status="off">
+                  {m.servers_off()}
+                </span>
+              )}
+              <Switch
+                checked={toggle.enabled}
+                aria-label={toggle.label}
+                onCheckedChange={toggle.onToggle}
+              />
+            </div>
+          )}
+        </div>
+        {toggle && !toggle.enabled && <p className="hint">{m.items_off_help()}</p>}
         {tags && <div className="flex flex-wrap gap-2 empty:hidden">{tags}</div>}
         {description && <Description text={description} />}
       </header>
@@ -127,7 +155,15 @@ function toolText(output: ToolOutput) {
   return JSON.stringify(output.structured ?? output.content, null, 2)
 }
 
-export function ToolPanel({ serverId, tool }: { serverId: string; tool: ToolItem }) {
+export function ToolPanel({
+  serverId,
+  tool,
+  toggle,
+}: {
+  serverId: string
+  tool: ToolItem
+  toggle?: ItemToggle
+}) {
   const jsonId = useId()
   const fields = inputFields(tool.inputSchema)
   const form = useAnswers(fields)
@@ -158,6 +194,7 @@ export function ToolPanel({ serverId, tool }: { serverId: string; tool: ToolItem
       title={tool.title}
       id={tool.name}
       description={tool.description}
+      toggle={toggle}
       tags={
         tool.readOnly ? (
           <span className="mono-label chip">{m.explore_read_only()}</span>
@@ -289,7 +326,15 @@ export function Details({ label, children }: { label: string; children: ReactNod
   )
 }
 
-export function PromptPanel({ serverId, prompt }: { serverId: string; prompt: PromptItem }) {
+export function PromptPanel({
+  serverId,
+  prompt,
+  toggle,
+}: {
+  serverId: string
+  prompt: PromptItem
+  toggle?: ItemToggle
+}) {
   const form = useAnswers(
     prompt.arguments.map((argument) => ({ ...argument, kind: 'text', initial: '' })),
   )
@@ -297,7 +342,7 @@ export function PromptPanel({ serverId, prompt }: { serverId: string; prompt: Pr
     getServerPrompt({ data: { id: serverId, name: prompt.name, arguments: args }, signal }),
   )
   return (
-    <Panel title={prompt.title} id={prompt.name} description={prompt.description}>
+    <Panel title={prompt.title} id={prompt.name} description={prompt.description} toggle={toggle}>
       <form
         className="grid min-w-0 gap-5"
         noValidate
@@ -382,13 +427,22 @@ function ResourceReply({ request }: { request: ReturnType<typeof useRead> }) {
   )
 }
 
-export function ResourcePanel({ serverId, resource }: { serverId: string; resource: ResourceItem }) {
+export function ResourcePanel({
+  serverId,
+  resource,
+  toggle,
+}: {
+  serverId: string
+  resource: ResourceItem
+  toggle?: ItemToggle
+}) {
   const request = useRead(serverId)
   return (
     <Panel
       title={resource.title ?? resource.name}
       id={resource.uri}
       description={resource.description}
+      toggle={toggle}
       tags={
         <>
           {resource.mimeType && <span className="mono-label chip">{resource.mimeType}</span>}
@@ -431,7 +485,15 @@ function readTemplate(source: string) {
   }
 }
 
-export function TemplatePanel({ serverId, item }: { serverId: string; item: TemplateItem }) {
+export function TemplatePanel({
+  serverId,
+  item,
+  toggle,
+}: {
+  serverId: string
+  item: TemplateItem
+  toggle?: ItemToggle
+}) {
   const [parsed] = useState(() => readTemplate(item.uriTemplate))
   const form = useAnswers(parsed?.fields ?? [])
   const request = useRead(serverId)
@@ -447,6 +509,7 @@ export function TemplatePanel({ serverId, item }: { serverId: string; item: Temp
       title={item.title ?? item.name}
       id={item.uriTemplate}
       description={item.description}
+      toggle={toggle}
       tags={item.mimeType && <span className="mono-label chip">{item.mimeType}</span>}
     >
       {parsed ? (

@@ -1,6 +1,8 @@
 import type { OAuthClaimExtensionInput } from '@better-auth/oauth-provider'
 import { and, eq, exists, gt, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { countDisabledItems, normalizeAppDisabledItems, parseAppDisabledItems } from '@/lib/disabled-items'
+import type { AppDisabledItems, ItemKind } from '@/lib/disabled-items'
 import { getDb } from '../db'
 import {
   clientSelection,
@@ -46,9 +48,12 @@ export async function saveConnection(
   clientId: string,
   resourceId: string,
   selection: string[] | string,
+  disabledItems?: AppDisabledItems,
 ) {
   const db = getDb()
   const now = new Date()
+  const cleanedDisabled = normalizeAppDisabledItems(disabledItems)
+  const hasDisabled = Object.keys(cleanedDisabled).length > 0
   // Better Auth maintains one consent per client and owner. Replace the
   // previous target and its selection together in one D1 transaction.
   await db.batch([
@@ -60,7 +65,10 @@ export async function saveConnection(
       clientId,
       resourceId,
       createdAt: now,
-      metadata: typeof selection === 'string' ? { upstreamId: selection } : {},
+      metadata: {
+        ...(typeof selection === 'string' ? { upstreamId: selection } : null),
+        ...(hasDisabled ? { disabledItems: cleanedDisabled } : null),
+      },
     }),
     Array.isArray(selection)
       ? db
@@ -103,6 +111,7 @@ export async function connectedApps(origin: string, userId: string): Promise<Con
       resource: link.resourceId,
       connectedAt: link.createdAt,
       lastUsedAt: sql<number | null>`json_extract(${link.metadata}, '$.lastUsedAt')`,
+      disabledItems: sql<string | null>`json_extract(${link.metadata}, '$.disabledItems')`,
       upstreamIds: clientSelection.upstreamIds,
     })
     .from(link)
@@ -137,6 +146,7 @@ export async function connectedApps(origin: string, userId: string): Promise<Con
       iconUrl: clientIcon(row.icon),
       connectedAt: row.connectedAt.getTime(),
       lastUsedAt: row.lastUsedAt,
+      disabledItems: parseAppDisabledItems(row.disabledItems) ?? {},
       target:
         target.kind === 'single' ? target : { kind: 'unified', upstreamIds: row.upstreamIds ?? [] },
     })
@@ -157,6 +167,84 @@ export async function updateSelection(
     .where(eq(clientSelection.clientId, clientId))
     .returning({ id: clientSelection.clientId })
   return row ? { ok: true, data: null } : { ok: false, code: 'not_found' }
+}
+
+export async function updateAppItems(
+  clientId: string,
+  upstreamId: string,
+  kind: ItemKind,
+  items: string[],
+  enabled: boolean,
+): Promise<Result<AppDisabledItems>> {
+  const db = getDb()
+  const [conn] = await db
+    .select({
+      id: link.id,
+      grantedId: sql<string | null>`json_extract(${link.metadata}, '$.upstreamId')`,
+      upstreamIds: clientSelection.upstreamIds,
+    })
+    .from(link)
+    .leftJoin(clientSelection, eq(clientSelection.clientId, link.clientId))
+    .where(eq(link.clientId, clientId))
+  if (!conn) {
+    return { ok: false, code: 'not_found' }
+  }
+  const allowed = conn.grantedId
+    ? conn.grantedId === upstreamId
+    : Boolean(conn.upstreamIds?.includes(upstreamId))
+  if (!allowed) {
+    return { ok: false, code: 'invalid_input' }
+  }
+  const path = `$.${kind}`
+  const payload = JSON.stringify([...new Set(items)])
+  const currentMap = sql`coalesce(json_extract(${link.metadata}, '$.disabledItems'), '{}')`
+  const currentServer = sql`coalesce((SELECT value FROM json_each(${currentMap}) WHERE key = ${upstreamId}), '{}')`
+  const currentList = sql`coalesce(json_extract(${currentServer}, ${path}), '[]')`
+  const nextList = enabled
+    ? sql`CASE WHEN EXISTS (
+        SELECT 1 FROM json_each(${currentList})
+        WHERE value NOT IN (SELECT value FROM json_each(${payload}))
+      ) THEN (
+        SELECT json_group_array(value) FROM (
+          SELECT value FROM json_each(${currentList})
+          WHERE value NOT IN (SELECT value FROM json_each(${payload}))
+          ORDER BY value
+        )
+      ) ELSE NULL END`
+    : sql`(
+        SELECT coalesce(json_group_array(value), json('[]')) FROM (
+          SELECT value FROM json_each(${currentList})
+          UNION
+          SELECT value FROM json_each(${payload})
+          ORDER BY value
+        )
+      )`
+  const nextServer = enabled
+    ? sql`CASE WHEN ${nextList} IS NULL THEN CASE WHEN json_remove(${currentServer}, ${path}) = '{}' THEN NULL ELSE json_remove(${currentServer}, ${path}) END ELSE json_set(${currentServer}, ${path}, ${nextList}) END`
+    : sql`json_set(${currentServer}, ${path}, ${nextList})`
+  const [updated] = await db
+    .update(link)
+    .set({
+      metadata: sql`json_set(
+        coalesce(${link.metadata}, '{}'),
+        '$.disabledItems',
+        json_patch(${currentMap}, json_object(${upstreamId}, ${nextServer}))
+      )`,
+    })
+    .where(eq(link.id, conn.id))
+    .returning({
+      disabledItems: sql<string | null>`json_extract(${link.metadata}, '$.disabledItems')`,
+    })
+  if (!updated) {
+    return { ok: false, code: 'not_found' }
+  }
+  const normalized = parseAppDisabledItems(updated.disabledItems) ?? {}
+  // Strip any now-empty upstream objects stored after json_patch removed the last kind.
+  const serverEntry = normalized[upstreamId]
+  if (serverEntry && countDisabledItems(serverEntry) === 0) {
+    delete normalized[upstreamId]
+  }
+  return { ok: true, data: normalized }
 }
 
 export async function disconnect(clientId: string): Promise<Result<null>> {

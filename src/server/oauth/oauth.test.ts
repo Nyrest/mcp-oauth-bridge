@@ -9,7 +9,7 @@ import { callLog, upstream } from '../db/schema'
 import { registerOwner } from '../fns/setup'
 import { handleMcp } from '../mcp/handler'
 import { verifyMcpRequest } from '../mcp-auth'
-import { connectedApps, disconnect, updateSelection } from './connections'
+import { connectedApps, disconnect, updateAppItems, updateSelection } from './connections'
 import { consentDetails, decideConsent } from './consent'
 import { parseTarget } from './resources'
 
@@ -290,4 +290,58 @@ it('creates the only owner, grants, refreshes, updates and revokes a real D1 con
     target: { ...unified, upstreamIds: ['docs'] },
   })
   expect(await check(tokens.access_token)).toMatchObject({ status: 401 })
+}, 30_000)
+
+it('saves disabled items at consent and updates them per app connection', async () => {
+  const { request, clientId, params, authorize, accept, check, db } = await setupClient()
+  params.set('resource', resource + '/docs')
+  const search = await authorize()
+  const result = await decideConsent(request, {
+    search,
+    accept: true,
+    disabledItems: {
+      docs: { tools: ['danger'] },
+      // Ignored because 'code' is not part of this single-server grant.
+      code: { tools: ['other'] },
+    },
+  })
+  if (!result.ok) {
+    throw new Error(result.code)
+  }
+  const url = new URL(result.data.redirectTo)
+  const token = await exchange({
+    client_id: clientId,
+    redirect_uri: redirect,
+    grant_type: 'authorization_code',
+    code: url.searchParams.get('code')!,
+    code_verifier: verifier,
+    resource: resource + '/docs',
+  })
+  const { access_token } = await token.json<{ access_token: string }>()
+  expect(await check(access_token, direct)).toMatchObject({
+    clientId,
+    target: direct,
+    appDisabledItems: { docs: { tools: ['danger'] } },
+  })
+  const [user] = await db.query.user.findMany()
+  expect(await connectedApps(origin, user.id)).toMatchObject([
+    { clientId, disabledItems: { docs: { tools: ['danger'] } } },
+  ])
+  // Cannot configure an upstream outside this connection.
+  expect(await updateAppItems(clientId, 'code', 'tools', ['x'], false)).toEqual({
+    ok: false,
+    code: 'invalid_input',
+  })
+  expect(await updateAppItems(clientId, 'docs', 'tools', ['second'], false)).toEqual({
+    ok: true,
+    data: { docs: { tools: ['danger', 'second'] } },
+  })
+  expect(await updateAppItems(clientId, 'docs', 'tools', ['danger', 'second'], true)).toEqual({
+    ok: true,
+    data: {},
+  })
+  const verified = await check(access_token, direct)
+  expect(verified).not.toHaveProperty('appDisabledItems')
+  // Keep accept referenced cleanly.
+  expect(typeof accept).toBe('function')
 }, 30_000)

@@ -1,3 +1,4 @@
+import { parseDisabledItems } from '@/lib/disabled-items'
 import { z } from 'zod'
 import { decrypt, encrypt } from '../crypto'
 import type { upstream } from '../db/schema'
@@ -109,6 +110,7 @@ export async function upstreamView(row: SavedUpstream, origin: string): Promise<
     slug: row.slug,
     url: row.url,
     enabled: row.enabled,
+    disabledItems: parseDisabledItems(row.disabledItems),
     authType: row.authType,
     signIn,
     hasToken: row.tokenEnc !== null,

@@ -1,7 +1,8 @@
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { itemIdSchema, itemKindSchema } from '@/lib/disabled-items'
 import { getDb } from '../db'
 import { upstream } from '../db/schema'
 import { connectionDetails, savedCredentials, upstreamView, validAddress } from '../mcp/credentials'
@@ -138,6 +139,53 @@ export const setUpstreamEnabled = createServerFn({ method: 'POST' })
     const [row] = await getDb()
       .update(upstream)
       .set({ enabled: data.enabled })
+      .where(eq(upstream.id, data.id))
+      .returning()
+    return row ? { ok: true, data: await view(row) } : { ok: false, code: 'not_found' }
+  })
+
+const itemsToggle = byId.extend({
+  kind: itemKindSchema,
+  items: z.array(itemIdSchema).min(1).max(2000),
+  enabled: z.boolean(),
+})
+
+export const setUpstreamItemsEnabled = createServerFn({ method: 'POST' })
+  .middleware([requireOwner])
+  .validator(validate(itemsToggle))
+  .handler(async ({ data }): Promise<Result<UpstreamView>> => {
+    if (!data) {
+      return { ok: false, code: 'invalid_input' }
+    }
+    const path = `$.${data.kind}`
+    const payload = JSON.stringify([...new Set(data.items)])
+    const current = sql`coalesce(json_extract(${upstream.disabledItems}, ${path}), '[]')`
+    const next = data.enabled
+      ? sql`CASE WHEN EXISTS (
+          SELECT 1 FROM json_each(${current})
+          WHERE value NOT IN (SELECT value FROM json_each(${payload}))
+        ) THEN json_set(
+          coalesce(${upstream.disabledItems}, '{}'),
+          ${path},
+          (SELECT json_group_array(value) FROM (
+            SELECT value FROM json_each(${current})
+            WHERE value NOT IN (SELECT value FROM json_each(${payload}))
+            ORDER BY value
+          ))
+        ) ELSE json_remove(coalesce(${upstream.disabledItems}, '{}'), ${path}) END`
+      : sql`json_set(
+          coalesce(${upstream.disabledItems}, '{}'),
+          ${path},
+          (SELECT coalesce(json_group_array(value), json('[]')) FROM (
+            SELECT value FROM json_each(${current})
+            UNION
+            SELECT value FROM json_each(${payload})
+            ORDER BY value
+          ))
+        )`
+    const [row] = await getDb()
+      .update(upstream)
+      .set({ disabledItems: sql`${next}` })
       .where(eq(upstream.id, data.id))
       .returning()
     return row ? { ok: true, data: await view(row) } : { ok: false, code: 'not_found' }

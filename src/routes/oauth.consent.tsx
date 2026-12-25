@@ -1,12 +1,17 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
+import { SlidersHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { AppItemsDialog } from '@/components/app-items'
 import { ErrorScreen, LoadingRows, PendingButton, showError, Standalone } from '@/components/common'
 import { Readout } from '@/components/signal'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { countDisabledItems, setAppItemsDisabled } from '@/lib/disabled-items'
+import type { AppDisabledItems } from '@/lib/disabled-items'
 import * as m from '@/paraglide/messages.js'
+import { getLocale } from '@/paraglide/runtime.js'
 import { appKeys, consentQuery, RequestError, unwrap, upstreamQuery } from '@/queries/bridge'
 import { submitConsent } from '@/server/fns/consent'
 import type { getConsentDetails } from '@/server/fns/consent'
@@ -57,6 +62,9 @@ function ConsentForm({ search, details }: { search: string; details: Details }) 
   const [selected, setSelected] = useState(() =>
     target.kind === 'unified' ? target.servers.map((server) => server.id) : [],
   )
+  const [disabledItems, setDisabledItems] = useState<AppDisabledItems>({})
+  const [editingServerId, setEditingServerId] = useState<string | null>(null)
+  const format = new Intl.NumberFormat(getLocale())
   const decide = useMutation({
     mutationFn: async (accept: boolean) =>
       unwrap(
@@ -65,6 +73,7 @@ function ConsentForm({ search, details }: { search: string; details: Details }) 
             search,
             accept,
             upstreamIds: accept && target.kind === 'unified' ? selected : undefined,
+            disabledItems: accept ? disabledItems : undefined,
           },
         }),
       ),
@@ -78,6 +87,12 @@ function ConsentForm({ search, details }: { search: string; details: Details }) 
   const none = target.kind === 'unified' && !selected.length
 
   const available = target.kind === 'unified' ? target.servers : [target.server]
+  const editableServers = available
+    .filter((server) => target.kind === 'single' || selected.includes(server.id))
+    .flatMap((server) => {
+      const full = servers.find((s) => s.id === server.id)
+      return full ? [full] : []
+    })
   return (
     <Standalone
       title={m.consent_pick({ app: appName })}
@@ -118,33 +133,79 @@ function ConsentForm({ search, details }: { search: string; details: Details }) 
             )}
             <div className="grid gap-3">
               {available.map((server) => {
-                const counts = servers.find((s) => s.id === server.id)?.counts ?? null
+                const full = servers.find((s) => s.id === server.id)
+                const counts = full?.counts ?? null
+                const isSelected = target.kind === 'single' || selected.includes(server.id)
+                const offCount = countDisabledItems(disabledItems[server.id])
                 const content = (
                   <span className="grid min-w-0 gap-1.5 text-start">
                     <span className="display text-[22px]">{server.name}</span>
                     <Readout counts={counts} compact />
                   </span>
                 )
-                return target.kind === 'single' ? (
-                  <div className="consent-tile" data-state="checked" key={server.id}>
-                    {content}
+                return (
+                  <div key={server.id} className="grid gap-1">
+                    {target.kind === 'single' ? (
+                      <div className="consent-tile" data-state="checked">
+                        {content}
+                      </div>
+                    ) : (
+                      <label className="consent-tile cursor-pointer">
+                        <Checkbox
+                          disabled={decide.isPending}
+                          checked={selected.includes(server.id)}
+                          onCheckedChange={(checked) =>
+                            setSelected((ids) =>
+                              checked ? [...ids, server.id] : ids.filter((id) => id !== server.id),
+                            )
+                          }
+                        />
+                        {content}
+                      </label>
+                    )}
+                    {isSelected && full && (
+                      <div className="flex justify-end">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={decide.isPending}
+                          onClick={() => setEditingServerId(server.id)}
+                        >
+                          <SlidersHorizontal />
+                          {m.app_items_manage()}
+                          {offCount > 0 && (
+                            <span className="text-muted-foreground">
+                              ({m.app_items_off_count({ count: format.format(offCount) })})
+                            </span>
+                          )}
+                        </Button>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <label key={server.id} className="consent-tile cursor-pointer">
-                    <Checkbox
-                      disabled={decide.isPending}
-                      checked={selected.includes(server.id)}
-                      onCheckedChange={(checked) =>
-                        setSelected((ids) =>
-                          checked ? [...ids, server.id] : ids.filter((id) => id !== server.id),
-                        )
-                      }
-                    />
-                    {content}
-                  </label>
                 )
               })}
             </div>
+            {editingServerId && (
+              <AppItemsDialog
+                key={editingServerId}
+                open
+                onOpenChange={(open) => {
+                  if (!open) {
+                    setEditingServerId(null)
+                  }
+                }}
+                appName={appName}
+                servers={editableServers}
+                initialServerId={editingServerId}
+                appDisabled={disabledItems}
+                onToggle={(upstreamId, kind, items, enabled) =>
+                  setDisabledItems((prev) =>
+                    setAppItemsDisabled(prev, upstreamId, kind, items, !enabled),
+                  )
+                }
+              />
+            )}
             {none && (
               <p role="status" className="hint">
                 {m.consent_select()}

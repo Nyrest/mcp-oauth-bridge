@@ -1,3 +1,7 @@
+import type { AppDisabledItems, DisabledItems } from '@/lib/disabled-items'
+
+export type { AppDisabledItems, DisabledItems, ItemKind } from '@/lib/disabled-items'
+
 export type ErrorCode =
   | 'unauthorized'
   | 'not_found'
@@ -34,6 +38,7 @@ export type UpstreamView = {
   slug: string
   url: string
   enabled: boolean
+  disabledItems: DisabledItems
   authType: AuthType
   // Null unless authType is 'oauth'.
   signIn: UpstreamSignIn | null
@@ -93,6 +98,7 @@ export type ConnectedApp = McpAccess & {
   iconUrl: string | null
   connectedAt: number
   lastUsedAt: number | null
+  disabledItems: AppDisabledItems
 }
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }

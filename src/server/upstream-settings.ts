@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { encrypt } from './crypto'
 import { getDb } from './db'
-import { clientSelection, upstream, upstreamOAuth } from './db/schema'
+import { clientSelection, oauthClientResource, upstream, upstreamOAuth } from './db/schema'
 import { savedCredentials } from './mcp/credentials'
 import { clientSchema } from './mcp/oauth-client'
 import type { OAuthClient } from './mcp/oauth-client'
@@ -128,6 +128,21 @@ export async function removeServer(
         upstreamIds: sql`(SELECT json_group_array(value) FROM json_each(${ids}) WHERE value <> ${id})`,
       })
       .where(sql`EXISTS (SELECT 1 FROM json_each(${ids}) WHERE value = ${id})`),
+    db
+      .update(oauthClientResource)
+      .set({
+        metadata: sql`json_set(
+          ${oauthClientResource.metadata},
+          '$.disabledItems',
+          json_patch(
+            coalesce(json_extract(${oauthClientResource.metadata}, '$.disabledItems'), '{}'),
+            json_object(${id}, NULL)
+          )
+        )`,
+      })
+      .where(
+        sql`EXISTS (SELECT 1 FROM json_each(coalesce(json_extract(${oauthClientResource.metadata}, '$.disabledItems'), '{}')) WHERE key = ${id})`,
+      ),
   ])
   await clearStorage(storage)
   return deleted.length ? { ok: true, data: null } : { ok: false, code: 'not_found' }

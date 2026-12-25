@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} tool",
         "plural=other": "{count: number} tools"
@@ -39,8 +44,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} prompt",
         "plural=other": "{count: number} prompts"
@@ -49,8 +59,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} resource",
         "plural=other": "{count: number} resources"
@@ -202,8 +217,13 @@
   "servers_needs_token": "Needs token",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} live",
         "plural=*": "{count: number} live"
@@ -212,8 +232,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} off",
         "plural=*": "{count: number} off"
@@ -222,8 +247,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} needs attention",
         "plural=*": "{count: number} need attention"
@@ -232,8 +262,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} not checked",
         "plural=*": "{count: number} not checked"
@@ -451,5 +486,18 @@
   "call_log_usage": "In use: {count} records, {size}",
   "call_log_shorter_help": "Records beyond the new limits will be deleted now.",
   "server_form_scope": "Permissions (scope)",
-  "server_form_scope_help": "Leave empty to ask for what the server suggests. Separate several with spaces. Changing this means signing in again."
+  "server_form_scope_help": "Leave empty to ask for what the server suggests. Separate several with spaces. Changing this means signing in again.",
+  "items_enabled_count": "{enabled} of {total} on",
+  "items_enable_all": "Turn all on",
+  "items_disable_all": "Turn all off",
+  "items_off_help": "Turned off for AI apps. You can still run it here.",
+  "items_toggle_label": "Allow {name}",
+  "items_saved_on": "Turned on for AI apps",
+  "items_saved_off": "Turned off for AI apps",
+  "app_items_manage": "Tools & access",
+  "app_items_title": "Access for {app}",
+  "app_items_help": "Turn off items just for this app. Anything turned off on the server itself stays off.",
+  "app_items_server_off": "Off on server",
+  "app_items_off_count": "{count} off",
+  "app_items_load_failed": "Couldn't load what this server offers."
 }

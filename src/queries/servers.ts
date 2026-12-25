@@ -1,15 +1,20 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { setAppItemsDisabled, setItemsDisabled } from '@/lib/disabled-items'
+import type { AppDisabledItems, ItemKind } from '@/lib/disabled-items'
 import * as m from '@/paraglide/messages.js'
+import { setAppItemsEnabled } from '@/server/fns/apps'
 import {
   detectUpstream,
   setUpstreamEnabled,
+  setUpstreamItemsEnabled,
   startUpstreamSignIn,
   testUpstream,
 } from '@/server/fns/upstreams'
 import type { UpstreamInput, UpstreamView } from '@/server/types'
 import {
   appKeys,
+  appsQuery,
   consentKeys,
   message,
   RequestError,
@@ -60,6 +65,109 @@ export function useToggle(server: UpstreamView) {
     onSettled: async () => {
       if (client.isMutating({ mutationKey }) === 1) {
         await refresh()
+      }
+    },
+  })
+}
+
+type ItemsToggleInput = { kind: ItemKind; items: string[]; enabled: boolean }
+
+export function useToggleItems(serverId: string) {
+  const client = useQueryClient()
+  const refresh = useRefreshServers()
+  const mutationKey = ['toggle-items', serverId]
+  return useMutation({
+    mutationKey,
+    mutationFn: async ({ kind, items, enabled }: ItemsToggleInput) =>
+      unwrap(await setUpstreamItemsEnabled({ data: { id: serverId, kind, items, enabled } })),
+    onMutate: async ({ kind, items, enabled }) => {
+      await client.cancelQueries({ queryKey: upstreamKeys.all })
+      const previous = client.getQueryData(upstreamQuery.queryKey)
+      client.setQueryData(upstreamQuery.queryKey, (rows) =>
+        rows?.map((row) =>
+          row.id === serverId
+            ? { ...row, disabledItems: setItemsDisabled(row.disabledItems, kind, items, !enabled) }
+            : row,
+        ),
+      )
+      return previous
+    },
+    onError: (error, _, previous) => {
+      if (previous) {
+        client.setQueryData(upstreamQuery.queryKey, previous)
+      }
+      toast.error(message(error))
+    },
+    onSuccess: (updated, { enabled }) => {
+      if (client.isMutating({ mutationKey }) === 1) {
+        client.setQueryData(upstreamQuery.queryKey, (rows) =>
+          rows?.map((row) => (row.id === serverId ? updated : row)),
+        )
+      }
+      toast.success(enabled ? m.items_saved_on() : m.items_saved_off())
+    },
+    onSettled: async () => {
+      if (client.isMutating({ mutationKey }) === 1) {
+        await refresh()
+      }
+    },
+  })
+}
+
+type AppItemsToggleInput = {
+  upstreamId: string
+  kind: ItemKind
+  items: string[]
+  enabled: boolean
+}
+
+export function useToggleAppItems(clientId: string) {
+  const client = useQueryClient()
+  const mutationKey = ['toggle-app-items', clientId]
+  return useMutation({
+    mutationKey,
+    mutationFn: async ({ upstreamId, kind, items, enabled }: AppItemsToggleInput) =>
+      unwrap(await setAppItemsEnabled({ data: { clientId, upstreamId, kind, items, enabled } })),
+    onMutate: async ({ upstreamId, kind, items, enabled }) => {
+      await client.cancelQueries({ queryKey: appKeys.all })
+      const previous = client.getQueryData(appsQuery.queryKey)
+      client.setQueryData(appsQuery.queryKey, (apps) =>
+        apps?.map((app) =>
+          app.clientId === clientId
+            ? {
+                ...app,
+                disabledItems: setAppItemsDisabled(
+                  app.disabledItems,
+                  upstreamId,
+                  kind,
+                  items,
+                  !enabled,
+                ),
+              }
+            : app,
+        ),
+      )
+      return previous
+    },
+    onError: (error, _, previous) => {
+      if (previous) {
+        client.setQueryData(appsQuery.queryKey, previous)
+      }
+      toast.error(message(error))
+    },
+    onSuccess: (updated: AppDisabledItems, { enabled }) => {
+      if (client.isMutating({ mutationKey }) === 1) {
+        client.setQueryData(appsQuery.queryKey, (apps) =>
+          apps?.map((app) =>
+            app.clientId === clientId ? { ...app, disabledItems: updated } : app,
+          ),
+        )
+      }
+      toast.success(enabled ? m.items_saved_on() : m.items_saved_off())
+    },
+    onSettled: async () => {
+      if (client.isMutating({ mutationKey }) === 1) {
+        await client.invalidateQueries({ queryKey: appKeys.all })
       }
     },
   })

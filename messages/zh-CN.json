@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "{count: number} 个工具"
       }
@@ -38,8 +43,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "{count: number} 个提示词"
       }
@@ -47,8 +57,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "{count: number} 个资源"
       }
@@ -199,8 +214,13 @@
   "servers_needs_token": "需填令牌",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 个在线",
         "plural=*": "{count: number} 个在线"
@@ -209,8 +229,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 个已关闭",
         "plural=*": "{count: number} 个已关闭"
@@ -219,8 +244,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 个需要处理",
         "plural=*": "{count: number} 个需要处理"
@@ -229,8 +259,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 个未检查",
         "plural=*": "{count: number} 个未检查"
@@ -446,5 +481,18 @@
   "call_log_usage": "已使用：{count} 条记录，{size}",
   "call_log_shorter_help": "超出新上限的记录会立即删除。",
   "server_form_scope": "权限范围（scope）",
-  "server_form_scope_help": "留空则使用服务器建议的权限。多个权限用空格隔开。更改后需要重新登录。"
+  "server_form_scope_help": "留空则使用服务器建议的权限。多个权限用空格隔开。更改后需要重新登录。",
+  "items_enabled_count": "已开启 {enabled}/{total}",
+  "items_enable_all": "全部开启",
+  "items_disable_all": "全部关闭",
+  "items_off_help": "已对 AI 应用关闭，你仍可在此运行。",
+  "items_toggle_label": "允许 {name}",
+  "items_saved_on": "已对 AI 应用开启",
+  "items_saved_off": "已对 AI 应用关闭",
+  "app_items_manage": "工具与权限",
+  "app_items_title": "{app} 的可用内容",
+  "app_items_help": "可仅为此应用关闭部分内容。服务器本身已关闭的内容在此无法开启。",
+  "app_items_server_off": "服务器已关闭",
+  "app_items_off_count": "已关 {count} 项",
+  "app_items_load_failed": "无法加载此服务器提供的内容。"
 }

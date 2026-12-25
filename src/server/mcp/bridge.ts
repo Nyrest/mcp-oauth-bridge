@@ -1,6 +1,7 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js'
+import { UriTemplate } from '@modelcontextprotocol/sdk/shared/uriTemplate.js'
 import {
   CallToolRequestSchema,
   CallToolResultSchema,
@@ -29,6 +30,8 @@ import type {
   ServerCapabilities,
   ServerNotification,
 } from '@modelcontextprotocol/sdk/types.js'
+import { isItemDisabled } from '@/lib/disabled-items'
+import type { DisabledItems } from '@/lib/disabled-items'
 import { parsePrefix, prefixName, prefixUiMeta, prefixUri } from './naming'
 import {
   failureReason,
@@ -41,7 +44,7 @@ import {
   tools,
 } from './upstream-client'
 
-export type Upstream = { slug: string; client: Client }
+export type Upstream = { slug: string; client: Client; disabled?: DisabledItems }
 export type RoutedToolCall = { slug: string; name: string; reply: Promise<CallToolResult> }
 type Capability = 'tools' | 'prompts' | 'resources' | 'completions'
 type Separator = '__' | '+'
@@ -155,6 +158,39 @@ function requestOptions(extra: Extra, long = false): RequestOptions {
   }
 }
 
+function matchesDisabledTemplate(disabled: DisabledItems | undefined, uri: string) {
+  const blocked = disabled?.templates
+  if (!blocked?.length) {
+    return false
+  }
+  return blocked.some((pattern) => {
+    if (pattern === uri) {
+      return true
+    }
+    try {
+      return new UriTemplate(pattern).match(uri) !== null
+    } catch {
+      return false
+    }
+  })
+}
+
+async function isResourceBlocked(source: Upstream, uri: string) {
+  if (isItemDisabled(source.disabled, 'resources', uri)) {
+    return true
+  }
+  if (!matchesDisabledTemplate(source.disabled, uri)) {
+    return false
+  }
+  // An explicitly enabled concrete resource stays readable even if a broader template is off.
+  try {
+    const offered = await resources(source.client)
+    return !offered.some((item) => item.uri === uri)
+  } catch {
+    return true
+  }
+}
+
 export function createBridge(
   upstreams: Upstream[],
   options: {
@@ -191,16 +227,18 @@ export function createBridge(
     kind: Capability,
     load: (client: Client) => Promise<T[]>,
     rename: (slug: string, item: T) => T,
+    keep: (disabled: DisabledItems | undefined, item: T) => boolean,
   ) {
     const sources = upstreams.filter((source) => supports(source, kind))
     const pages = await Promise.allSettled(sources.map(({ client }) => load(client)))
     return pages.flatMap((page, index) => {
-      const { slug } = sources[index]
+      const { slug, disabled } = sources[index]
       if (page.status === 'rejected') {
         logFailure(slug, load.name, failureReason(page.reason))
         return []
       }
-      return merged ? page.value.map((item) => rename(slug, item)) : page.value
+      const allowed = page.value.filter((item) => keep(disabled, item))
+      return merged ? allowed.map((item) => rename(slug, item)) : allowed
     })
   }
 
@@ -235,20 +273,24 @@ export function createBridge(
   // selected upstream has a tool with that name.
   async function routeTool(name: string) {
     const target = route(name, '__')
-    if (target || !merged) {
-      return target
+    if (target) {
+      return isItemDisabled(target.source.disabled, 'tools', target.original) ? null : target
+    }
+    if (!merged) {
+      return null
     }
     const sources = upstreams.filter((source) => supports(source, 'tools'))
     const found = await Promise.allSettled(sources.map(({ client }) => tools(client)))
     const owners = sources.filter(
-      (_, index) =>
+      (source, index) =>
+        !isItemDisabled(source.disabled, 'tools', name) &&
         found[index].status === 'fulfilled' &&
         found[index].value.some((tool) => tool.name === name),
     )
     return owners.length === 1 ? { source: owners[0], original: name } : null
   }
 
-  for (const { slug, client } of upstreams) {
+  for (const { slug, client, disabled } of upstreams) {
     client.setNotificationHandler(ToolListChangedNotificationSchema, () =>
       relay(() => server.sendToolListChanged()),
     )
@@ -258,11 +300,20 @@ export function createBridge(
     client.setNotificationHandler(ResourceListChangedNotificationSchema, () =>
       relay(() => server.sendResourceListChanged()),
     )
-    client.setNotificationHandler(ResourceUpdatedNotificationSchema, ({ params }) =>
-      relay(() =>
-        server.sendResourceUpdated({ ...params, uri: merged ? prefixUri(slug, params.uri) : params.uri }),
-      ),
-    )
+    client.setNotificationHandler(ResourceUpdatedNotificationSchema, ({ params }) => {
+      if (
+        isItemDisabled(disabled, 'resources', params.uri) ||
+        matchesDisabledTemplate(disabled, params.uri)
+      ) {
+        return Promise.resolve()
+      }
+      return relay(() =>
+        server.sendResourceUpdated({
+          ...params,
+          uri: merged ? prefixUri(slug, params.uri) : params.uri,
+        }),
+      )
+    })
     client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
       const message: LoggingMessageNotification['params'] = merged
         ? { ...params, logger: params.logger ? `${slug}/${params.logger}` : slug }
@@ -278,11 +329,16 @@ export function createBridge(
 
   if (capabilities.tools) {
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: await list('tools', tools, (slug, tool) => ({
-        ...tool,
-        name: prefixName(slug, tool.name),
-        _meta: prefixUiMeta(slug, tool._meta),
-      })),
+      tools: await list(
+        'tools',
+        tools,
+        (slug, tool) => ({
+          ...tool,
+          name: prefixName(slug, tool.name),
+          _meta: prefixUiMeta(slug, tool._meta),
+        }),
+        (disabled, tool) => !isItemDisabled(disabled, 'tools', tool.name),
+      ),
     }))
     server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) =>
       forward('tools', await routeTool(params.name), extra, async (client, name, slug) => {
@@ -303,68 +359,101 @@ export function createBridge(
 
   if (capabilities.prompts) {
     server.setRequestHandler(ListPromptsRequestSchema, async () => ({
-      prompts: await list('prompts', prompts, (slug, prompt) => ({
-        ...prompt,
-        name: prefixName(slug, prompt.name),
-      })),
+      prompts: await list(
+        'prompts',
+        prompts,
+        (slug, prompt) => ({
+          ...prompt,
+          name: prefixName(slug, prompt.name),
+        }),
+        (disabled, prompt) => !isItemDisabled(disabled, 'prompts', prompt.name),
+      ),
     }))
-    server.setRequestHandler(GetPromptRequestSchema, ({ params }, extra) =>
-      forward('prompts', route(params.name, '__'), extra, async (client, name, slug) => {
-        const result = await client.getPrompt({ ...params, name }, requestOptions(extra))
-        if (!merged) {
-          return result
-        }
-        return {
-          ...result,
-          messages: result.messages.map((message) => ({
-            ...message,
-            content: prefixContent(slug, message.content),
-          })),
-        }
-      }),
-    )
+    server.setRequestHandler(GetPromptRequestSchema, ({ params }, extra) => {
+      const target = route(params.name, '__')
+      return forward(
+        'prompts',
+        target && !isItemDisabled(target.source.disabled, 'prompts', target.original)
+          ? target
+          : null,
+        extra,
+        async (client, name, slug) => {
+          const result = await client.getPrompt({ ...params, name }, requestOptions(extra))
+          if (!merged) {
+            return result
+          }
+          return {
+            ...result,
+            messages: result.messages.map((message) => ({
+              ...message,
+              content: prefixContent(slug, message.content),
+            })),
+          }
+        },
+      )
+    })
   }
 
   if (capabilities.resources) {
     server.setRequestHandler(ListResourcesRequestSchema, async () => ({
-      resources: await list('resources', resources, (slug, resource) => ({
-        ...resource,
-        name: prefixName(slug, resource.name),
-        uri: prefixUri(slug, resource.uri),
-      })),
+      resources: await list(
+        'resources',
+        resources,
+        (slug, resource) => ({
+          ...resource,
+          name: prefixName(slug, resource.name),
+          uri: prefixUri(slug, resource.uri),
+        }),
+        (disabled, resource) => !isItemDisabled(disabled, 'resources', resource.uri),
+      ),
     }))
     server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({
-      resourceTemplates: await list('resources', templates, (slug, template) => ({
-        ...template,
-        name: prefixName(slug, template.name),
-        uriTemplate: prefixUri(slug, template.uriTemplate),
-      })),
+      resourceTemplates: await list(
+        'resources',
+        templates,
+        (slug, template) => ({
+          ...template,
+          name: prefixName(slug, template.name),
+          uriTemplate: prefixUri(slug, template.uriTemplate),
+        }),
+        (disabled, template) => !isItemDisabled(disabled, 'templates', template.uriTemplate),
+      ),
     }))
-    server.setRequestHandler(ReadResourceRequestSchema, ({ params }, extra) =>
-      forward('resources', route(params.uri, '+'), extra, async (client, uri, slug) => {
-        const result = await client.readResource({ ...params, uri }, requestOptions(extra))
-        if (!merged) {
-          return result
-        }
-        return {
-          ...result,
-          contents: result.contents.map((item) => ({ ...item, uri: prefixUri(slug, item.uri) })),
-        }
-      }),
-    )
+    server.setRequestHandler(ReadResourceRequestSchema, async ({ params }, extra) => {
+      const target = route(params.uri, '+')
+      const allowed = target && !(await isResourceBlocked(target.source, target.original))
+      return forward(
+        'resources',
+        allowed ? target : null,
+        extra,
+        async (client, uri, slug) => {
+          const result = await client.readResource({ ...params, uri }, requestOptions(extra))
+          if (!merged) {
+            return result
+          }
+          return {
+            ...result,
+            contents: result.contents.map((item) => ({ ...item, uri: prefixUri(slug, item.uri) })),
+          }
+        },
+      )
+    })
   }
 
   const store = options.subscriptions
   if (capabilities.resources?.subscribe && store) {
-    const subscribable = (uri: string) => {
+    const subscribable = async (uri: string) => {
       const target = route(uri, '+')
-      if (!target?.source.client.getServerCapabilities()?.resources?.subscribe) {
+      if (
+        !target?.source.client.getServerCapabilities()?.resources?.subscribe ||
+        (await isResourceBlocked(target.source, target.original))
+      ) {
         throw new McpError(ErrorCode.InvalidParams, 'This resource does not support updates')
       }
     }
     // Stored, then applied by the connection's event stream (GET), which outlives this request.
     server.setRequestHandler(SubscribeRequestSchema, async ({ params }) => {
-      subscribable(params.uri)
+      await subscribable(params.uri)
       await store.add(params.uri)
       return {}
     })
@@ -375,14 +464,26 @@ export function createBridge(
   }
 
   if (capabilities.completions) {
-    server.setRequestHandler(CompleteRequestSchema, ({ params }, extra) => {
+    server.setRequestHandler(CompleteRequestSchema, async ({ params }, extra) => {
       const { ref } = params
       if (ref.type === 'ref/prompt') {
-        return forward('completions', route(ref.name, '__'), extra, (client, name) =>
-          client.complete({ ...params, ref: { ...ref, name } }, requestOptions(extra)),
+        const target = route(ref.name, '__')
+        return forward(
+          'completions',
+          target && !isItemDisabled(target.source.disabled, 'prompts', target.original)
+            ? target
+            : null,
+          extra,
+          (client, name) =>
+            client.complete({ ...params, ref: { ...ref, name } }, requestOptions(extra)),
         )
       }
-      return forward('completions', route(ref.uri, '+'), extra, (client, uri) =>
+      const target = route(ref.uri, '+')
+      const allowed =
+        target &&
+        !isItemDisabled(target.source.disabled, 'templates', target.original) &&
+        !(await isResourceBlocked(target.source, target.original))
+      return forward('completions', allowed ? target : null, extra, (client, uri) =>
         client.complete({ ...params, ref: { ...ref, uri } }, requestOptions(extra)),
       )
     })
@@ -390,7 +491,18 @@ export function createBridge(
 
   /** Brings upstream subscriptions in line with the stored list. Returns what is now subscribed. */
   async function syncSubscriptions(wanted: Iterable<string>, current: ReadonlySet<string>) {
-    const next = new Set(wanted)
+    const allowedWanted = new Set<string>()
+    for (const uri of wanted) {
+      const target = route(uri, '+')
+      if (!target?.source.client.getServerCapabilities()?.resources?.subscribe) {
+        continue
+      }
+      if (await isResourceBlocked(target.source, target.original)) {
+        continue
+      }
+      allowedWanted.add(uri)
+    }
+    const next = new Set(allowedWanted)
     const changes = [
       ...[...next].flatMap((uri) => (current.has(uri) ? [] : [{ uri, subscribe: true }])),
       ...[...current].flatMap((uri) => (next.has(uri) ? [] : [{ uri, subscribe: false }])),

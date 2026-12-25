@@ -10,6 +10,8 @@ import {
   oauthConsent,
   upstream,
 } from './db/schema'
+import { parseAppDisabledItems } from '@/lib/disabled-items'
+import type { AppDisabledItems } from '@/lib/disabled-items'
 import { readExtensions } from './mcp/connection-state'
 import type { ClientExtensions } from './mcp/upstream-client'
 import type { McpAccess } from './types'
@@ -20,6 +22,8 @@ export type McpRequestAccess = McpAccess & {
   missing?: boolean
   /** Extensions the client declared at `initialize`, saved for later stateless requests. */
   clientExtensions?: ClientExtensions
+  /** Items disabled for this specific app connection, keyed by upstream ID. */
+  appDisabledItems?: AppDisabledItems
 }
 
 export async function verifyMcpRequest(
@@ -69,6 +73,7 @@ export async function verifyMcpRequest(
       clientExtensions: sql<
         string | null
       >`json_extract(${link.metadata}, '$.clientExtensions')`,
+      disabledItems: sql<string | null>`json_extract(${link.metadata}, '$.disabledItems')`,
     })
     .from(link)
     .innerJoin(oauthClient, eq(oauthClient.clientId, link.clientId))
@@ -118,10 +123,12 @@ export async function verifyMcpRequest(
         }),
     )
   }
+  const appDisabledItems = parseAppDisabledItems(connection.disabledItems)
   return {
     clientId,
     connectionId: connection.id,
     clientExtensions: readExtensions(connection.clientExtensions),
+    ...(appDisabledItems && { appDisabledItems }),
     target:
       target.kind === 'single'
         ? target

@@ -1,7 +1,7 @@
 import { relations, sql } from 'drizzle-orm'
 import { sqliteTable, text, integer, index, uniqueIndex, check } from 'drizzle-orm/sqlite-core'
 import type { OAuthServer } from '../mcp/oauth-client'
-import type { AuthType, CallOutcome, UpstreamSignIn } from '../types'
+import type { AuthType, CallOutcome, DisabledItems, UpstreamSignIn } from '../types'
 
 export const user = sqliteTable(
   'user',
@@ -439,6 +439,10 @@ export const upstream = sqliteTable('upstream', {
   tokenEnc: text('token_enc'),
   headersEnc: text('headers_enc'),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  disabledItems: text('disabled_items', { mode: 'json' })
+    .$type<DisabledItems>()
+    .notNull()
+    .default({}),
   lastCheckAt: integer('last_check_at'),
   lastCheckOk: integer('last_check_ok', { mode: 'boolean' }),
   lastCheckCounts: text('last_check_counts', { mode: 'json' }).$type<{

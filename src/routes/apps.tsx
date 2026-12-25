@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Pencil } from 'lucide-react'
+import { Pencil, SlidersHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { AppItemsDialog } from '@/components/app-items'
 import {
   Confirm,
   ErrorScreen,
@@ -19,9 +20,11 @@ import { ConnectionTicket } from '@/components/signal'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { countDisabledItems } from '@/lib/disabled-items'
 import * as m from '@/paraglide/messages.js'
 import { getLocale } from '@/paraglide/runtime.js'
 import { appKeys, appsQuery, unwrap, upstreamQuery } from '@/queries/bridge'
+import { useToggleAppItems } from '@/queries/servers'
 import { disconnectApp, updateAppServers } from '@/server/fns/apps'
 import type { ConnectedApp, UpstreamView } from '@/server/types'
 
@@ -72,6 +75,9 @@ function ServerBadge({ name }: { name: string }) {
 function Access({ app, servers }: { app: ConnectedApp; servers: UpstreamView[] }) {
   const { target, clientId } = app
   const client = useQueryClient()
+  const [manageOpen, setManageOpen] = useState(false)
+  const toggleItems = useToggleAppItems(clientId)
+  const format = new Intl.NumberFormat(getLocale())
   const update = useMutation({
     mutationFn: async (upstreamIds: string[]) =>
       unwrap(await updateAppServers({ data: { clientId, upstreamIds } })),
@@ -81,14 +87,50 @@ function Access({ app, servers }: { app: ConnectedApp; servers: UpstreamView[] }
     },
     onError: showError,
   })
+  const selected =
+    target.kind === 'single'
+      ? servers.filter((server) => server.slug === target.slug)
+      : servers.filter((server) => target.upstreamIds.includes(server.id))
+  const offCount = selected.reduce(
+    (sum, server) => sum + countDisabledItems(app.disabledItems[server.id]),
+    0,
+  )
+  const manageButton = selected.length > 0 && (
+    <>
+      <Button size="sm" variant="ghost" onClick={() => setManageOpen(true)}>
+        <SlidersHorizontal />
+        {m.app_items_manage()}
+        {offCount > 0 && (
+          <span className="text-muted-foreground">
+            ({m.app_items_off_count({ count: format.format(offCount) })})
+          </span>
+        )}
+      </Button>
+      {manageOpen && (
+        <AppItemsDialog
+          open={manageOpen}
+          onOpenChange={setManageOpen}
+          appName={app.name}
+          servers={selected}
+          appDisabled={app.disabledItems}
+          pending={toggleItems.isPending}
+          onToggle={(upstreamId, kind, items, enabled) =>
+            toggleItems.mutate({ upstreamId, kind, items, enabled })
+          }
+        />
+      )}
+    </>
+  )
   if (target.kind === 'single') {
     return (
-      <ServerBadge
-        name={servers.find((server) => server.slug === target.slug)?.name ?? target.slug}
-      />
+      <>
+        <ServerBadge
+          name={servers.find((server) => server.slug === target.slug)?.name ?? target.slug}
+        />
+        {manageButton}
+      </>
     )
   }
-  const selected = servers.filter((server) => target.upstreamIds.includes(server.id))
   const enabled = selected.filter((server) => server.enabled).map((server) => server.id)
   return (
     <>
@@ -128,6 +170,7 @@ function Access({ app, servers }: { app: ConnectedApp; servers: UpstreamView[] }
           })}
         </PopoverContent>
       </Popover>
+      {manageButton}
     </>
   )
 }

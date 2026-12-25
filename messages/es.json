@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} herramienta",
         "plural=other": "{count: number} herramientas",
@@ -40,8 +45,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} prompt",
         "plural=other": "{count: number} prompts",
@@ -51,8 +61,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} recurso",
         "plural=other": "{count: number} recursos",
@@ -205,8 +220,13 @@
   "servers_needs_token": "Falta token",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} activo",
         "plural=*": "{count: number} activos"
@@ -215,8 +235,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} desactivado",
         "plural=*": "{count: number} desactivados"
@@ -225,8 +250,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} requiere atención",
         "plural=*": "{count: number} requieren atención"
@@ -235,8 +265,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} sin probar",
         "plural=*": "{count: number} sin probar"
@@ -456,5 +491,18 @@
   "call_log_usage": "En uso: {count} registros, {size}",
   "call_log_shorter_help": "Los registros que superen los nuevos límites se eliminarán ahora.",
   "server_form_scope": "Permisos (scope)",
-  "server_form_scope_help": "Déjalo vacío para pedir lo que sugiere el servidor. Separa varios con espacios. Si lo cambias, tendrás que volver a iniciar sesión."
+  "server_form_scope_help": "Déjalo vacío para pedir lo que sugiere el servidor. Separa varios con espacios. Si lo cambias, tendrás que volver a iniciar sesión.",
+  "items_enabled_count": "{enabled} de {total} activos",
+  "items_enable_all": "Activar todo",
+  "items_disable_all": "Desactivar todo",
+  "items_off_help": "Desactivado para apps de IA. Aún puedes probarlo aquí.",
+  "items_toggle_label": "Permitir {name}",
+  "items_saved_on": "Activado para apps de IA",
+  "items_saved_off": "Desactivado para apps de IA",
+  "app_items_manage": "Herramientas y acceso",
+  "app_items_title": "Acceso para {app}",
+  "app_items_help": "Desactiva elementos solo para esta app. Lo que esté desactivado en el servidor seguirá desactivado.",
+  "app_items_server_off": "Desactivado en el servidor",
+  "app_items_off_count": "{count} desactivados",
+  "app_items_load_failed": "No se pudo cargar lo que ofrece este servidor."
 }

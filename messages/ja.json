@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "ツール {count: number}"
       }
@@ -38,8 +43,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "プロンプト {count: number}"
       }
@@ -47,8 +57,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "リソース {count: number}"
       }
@@ -199,8 +214,13 @@
   "servers_needs_token": "要トークン",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 件稼働中",
         "plural=*": "{count: number} 件稼働中"
@@ -209,8 +229,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 件オフ",
         "plural=*": "{count: number} 件オフ"
@@ -219,8 +244,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 件要確認",
         "plural=*": "{count: number} 件要確認"
@@ -229,8 +259,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 件未確認",
         "plural=*": "{count: number} 件未確認"
@@ -446,5 +481,18 @@
   "call_log_usage": "使用中：{count} 件、{size}",
   "call_log_shorter_help": "新しい上限を超える履歴は今すぐ削除されます。",
   "server_form_scope": "権限（scope）",
-  "server_form_scope_help": "空欄にすると、サーバーが推奨する権限を使います。複数ある場合はスペースで区切ります。変更すると再度サインインが必要です。"
+  "server_form_scope_help": "空欄にすると、サーバーが推奨する権限を使います。複数ある場合はスペースで区切ります。変更すると再度サインインが必要です。",
+  "items_enabled_count": "{total} 件中 {enabled} 件オン",
+  "items_enable_all": "すべてオン",
+  "items_disable_all": "すべてオフ",
+  "items_off_help": "AI アプリではオフです。ここでは引き続き実行できます。",
+  "items_toggle_label": "{name} を許可",
+  "items_saved_on": "AI アプリ向けにオンにしました",
+  "items_saved_off": "AI アプリ向けにオフにしました",
+  "app_items_manage": "ツールと権限",
+  "app_items_title": "{app} のアクセス設定",
+  "app_items_help": "このアプリだけ項目をオフにできます。サーバー側でオフの項目はオンにできません。",
+  "app_items_server_off": "サーバーでオフ",
+  "app_items_off_count": "{count} 件オフ",
+  "app_items_load_failed": "サーバーの内容を読み込めませんでした。"
 }

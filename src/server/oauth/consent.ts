@@ -1,5 +1,7 @@
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
 import { and, eq } from 'drizzle-orm'
+import { filterAppDisabledForSelection, parseDisabledItems } from '@/lib/disabled-items'
+import type { AppDisabledItems } from '@/lib/disabled-items'
 import { getAuth } from '../auth'
 import { getAuthSecret } from '../crypto'
 import { getDb } from '../db'
@@ -8,7 +10,7 @@ import type { Result, UpstreamView } from '../types'
 import { clientIcon, saveConnection, validSelection } from './connections'
 import { parseTarget } from './resources'
 
-type Server = Pick<UpstreamView, 'id' | 'name' | 'slug'>
+type Server = Pick<UpstreamView, 'id' | 'name' | 'slug' | 'disabledItems'>
 type ConsentDetails = {
   appName: string
   appIcon: string | null
@@ -34,11 +36,17 @@ async function signedRequest(request: Request, search: string) {
   return { clientId, query, target, resource: params.get('resource') ?? `${origin}/mcp` }
 }
 
-function enabledServers(slug?: string) {
-  return getDb()
-    .select({ id: upstream.id, name: upstream.name, slug: upstream.slug })
+async function enabledServers(slug?: string): Promise<Server[]> {
+  const rows = await getDb()
+    .select({
+      id: upstream.id,
+      name: upstream.name,
+      slug: upstream.slug,
+      disabledItems: upstream.disabledItems,
+    })
     .from(upstream)
     .where(and(eq(upstream.enabled, true), slug ? eq(upstream.slug, slug) : undefined))
+  return rows.map((row) => ({ ...row, disabledItems: parseDisabledItems(row.disabledItems) }))
 }
 
 export async function consentDetails(
@@ -72,7 +80,12 @@ export async function consentDetails(
 
 export async function decideConsent(
   request: Request,
-  data: { search: string; accept: boolean; upstreamIds?: string[] },
+  data: {
+    search: string
+    accept: boolean
+    upstreamIds?: string[]
+    disabledItems?: AppDisabledItems
+  },
 ): Promise<Result<{ redirectTo: string }>> {
   const authz = await signedRequest(request, data.search)
   if (!authz) {
@@ -102,7 +115,9 @@ export async function decideConsent(
     return { ok: false, code: 'invalid_input' }
   }
   if (selection && new URL(result.url, request.url).searchParams.has('code')) {
-    await saveConnection(authz.clientId, authz.resource, selection)
+    const selectedIds = Array.isArray(selection) ? selection : [selection]
+    const disabledItems = filterAppDisabledForSelection(data.disabledItems, selectedIds)
+    await saveConnection(authz.clientId, authz.resource, selection, disabledItems)
   }
   return { ok: true, data: { redirectTo: result.url } }
 }

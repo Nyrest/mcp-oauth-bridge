@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "{count: number} 個工具"
       }
@@ -38,8 +43,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "{count: number} 個提示詞"
       }
@@ -47,8 +57,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=other": "{count: number} 個資源"
       }
@@ -199,8 +214,13 @@
   "servers_needs_token": "需填權杖",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 個運作中",
         "plural=*": "{count: number} 個運作中"
@@ -209,8 +229,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 個已關閉",
         "plural=*": "{count: number} 個已關閉"
@@ -219,8 +244,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 個需要處理",
         "plural=*": "{count: number} 個需要處理"
@@ -229,8 +259,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} 個未檢查",
         "plural=*": "{count: number} 個未檢查"
@@ -446,5 +481,18 @@
   "call_log_usage": "已使用：{count} 筆紀錄，{size}",
   "call_log_shorter_help": "超出新上限的紀錄將立即刪除。",
   "server_form_scope": "權限範圍（scope）",
-  "server_form_scope_help": "留空則使用伺服器建議的權限。多個權限以空格分隔。變更後需要重新登入。"
+  "server_form_scope_help": "留空則使用伺服器建議的權限。多個權限以空格分隔。變更後需要重新登入。",
+  "items_enabled_count": "已開啟 {enabled}/{total}",
+  "items_enable_all": "全部開啟",
+  "items_disable_all": "全部關閉",
+  "items_off_help": "已對 AI 應用程式關閉，你仍可在此執行。",
+  "items_toggle_label": "允許 {name}",
+  "items_saved_on": "已對 AI 應用程式開啟",
+  "items_saved_off": "已對 AI 應用程式關閉",
+  "app_items_manage": "工具與權限",
+  "app_items_title": "{app} 的可用內容",
+  "app_items_help": "可僅為此應用程式關閉部分內容。伺服器本身已關閉的內容在此無法開啟。",
+  "app_items_server_off": "伺服器已關閉",
+  "app_items_off_count": "已關 {count} 項",
+  "app_items_load_failed": "無法載入此伺服器提供的內容。"
 }

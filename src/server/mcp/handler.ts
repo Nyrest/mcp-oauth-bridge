@@ -7,6 +7,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import { waitUntil } from 'cloudflare:workers'
 import { eq, sql } from 'drizzle-orm'
+import { mergeDisabledItems, parseDisabledItems } from '@/lib/disabled-items'
 import { getAppSecret } from '../crypto'
 import { getDb } from '../db'
 import { upstream } from '../db/schema'
@@ -165,7 +166,14 @@ export async function handleMcp(request: Request, slug?: string) {
         },
         request.signal,
       )
-      return { slug: row.slug, client }
+      return {
+        slug: row.slug,
+        client,
+        disabled: mergeDisabledItems(
+          parseDisabledItems(row.disabledItems),
+          access.appDisabledItems?.[row.id],
+        ),
+      }
     }),
   )
   const sources = attempts.flatMap((attempt, index) => {

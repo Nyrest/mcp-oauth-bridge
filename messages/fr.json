@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} outil",
         "plural=other": "{count: number} outils",
@@ -40,8 +45,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} prompt",
         "plural=other": "{count: number} prompts",
@@ -51,8 +61,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} ressource",
         "plural=other": "{count: number} ressources",
@@ -205,8 +220,13 @@
   "servers_needs_token": "Jeton requis",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} actif",
         "plural=*": "{count: number} actifs"
@@ -215,8 +235,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} désactivé",
         "plural=*": "{count: number} désactivés"
@@ -225,8 +250,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} à vérifier",
         "plural=*": "{count: number} à vérifier"
@@ -235,8 +265,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} non testé",
         "plural=*": "{count: number} non testés"
@@ -456,5 +491,18 @@
   "call_log_usage": "Utilisé : {count} entrées, {size}",
   "call_log_shorter_help": "Les entrées au-delà des nouvelles limites seront supprimées maintenant.",
   "server_form_scope": "Autorisations (scope)",
-  "server_form_scope_help": "Laissez vide pour demander ce que le serveur suggère. Séparez-en plusieurs par des espaces. Toute modification demande de se reconnecter."
+  "server_form_scope_help": "Laissez vide pour demander ce que le serveur suggère. Séparez-en plusieurs par des espaces. Toute modification demande de se reconnecter.",
+  "items_enabled_count": "{enabled} sur {total} activés",
+  "items_enable_all": "Tout activer",
+  "items_disable_all": "Tout désactiver",
+  "items_off_help": "Désactivé pour les apps IA. Vous pouvez toujours l’essayer ici.",
+  "items_toggle_label": "Autoriser {name}",
+  "items_saved_on": "Activé pour les apps IA",
+  "items_saved_off": "Désactivé pour les apps IA",
+  "app_items_manage": "Outils et accès",
+  "app_items_title": "Accès pour {app}",
+  "app_items_help": "Désactivez des éléments uniquement pour cette app. Ce qui est désactivé sur le serveur le reste ici.",
+  "app_items_server_off": "Désactivé sur le serveur",
+  "app_items_off_count": "{count} désactivés",
+  "app_items_load_failed": "Impossible de charger ce que propose ce serveur."
 }

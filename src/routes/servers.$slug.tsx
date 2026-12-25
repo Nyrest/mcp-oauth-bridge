@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { z } from 'zod'
 import { BackLink, ErrorScreen, LoadingRows, Spinner } from '@/components/common'
 import { ItemBrowser } from '@/components/item-browser'
-import type { Entry } from '@/components/item-browser'
+import type { Entry, EntryGroup } from '@/components/item-browser'
 import {
   Details,
   PromptPanel,
@@ -15,14 +15,18 @@ import {
   TemplatePanel,
   ToolPanel,
 } from '@/components/item-panels'
+import type { ItemToggle } from '@/components/item-panels'
 import { ServerMenu, ServerSwitch, SignInButton, TokenButton } from '@/components/server-actions'
 import { ServerForm } from '@/components/server-form'
 import { StatusChip, statusOf, useCopy } from '@/components/signal'
 import { Button } from '@/components/ui/button'
+import { isItemDisabled } from '@/lib/disabled-items'
+import type { DisabledItems, ItemKind } from '@/lib/disabled-items'
 import * as m from '@/paraglide/messages.js'
 import { getLocale } from '@/paraglide/runtime.js'
 import { message, testMessage, upstreamQuery } from '@/queries/bridge'
 import { itemsQuery } from '@/queries/explore'
+import { useToggleItems } from '@/queries/servers'
 import type { ServerItems, UpstreamView } from '@/server/types'
 
 const tabs = ['tools', 'resources', 'prompts', 'settings'] as const
@@ -100,9 +104,8 @@ function Tabs({
   counts,
 }: {
   current: Tab
-  counts: Partial<Record<Tab, number>> | null
+  counts: Partial<Record<Tab, number | string>> | null
 }) {
-  const format = new Intl.NumberFormat(getLocale())
   const labels = {
     tools: m.common_tools_label,
     resources: m.common_resources_label,
@@ -123,7 +126,7 @@ function Tabs({
         >
           {labels[tab]()}
           {counts?.[tab] !== undefined && (
-            <span className="text-muted-foreground">{format.format(counts[tab])}</span>
+            <span className="text-muted-foreground">{counts[tab]}</span>
           )}
         </Link>
       ))}
@@ -131,61 +134,117 @@ function Tabs({
   )
 }
 
-function entriesOf(tab: Exclude<Tab, 'settings'>, id: string, items: ServerItems) {
+function entriesOf(
+  tab: Exclude<Tab, 'settings'>,
+  id: string,
+  items: ServerItems,
+  disabled: DisabledItems,
+  onToggle: (kind: ItemKind, names: string[], enabled: boolean) => void,
+  bulkPending: boolean,
+): EntryGroup[] {
+  const makeToggle = (kind: ItemKind, itemId: string, labelName: string): ItemToggle => ({
+    enabled: !isItemDisabled(disabled, kind, itemId),
+    label: m.items_toggle_label({ name: labelName }),
+    onToggle: (enabled) => onToggle(kind, [itemId], enabled),
+  })
   if (tab === 'tools') {
+    const names = items.tools.map((tool) => tool.name)
     return [
       {
-        entries: items.tools.map(
-          (tool): Entry => ({
+        onToggleAll: names.length ? (enabled) => onToggle('tools', names, enabled) : undefined,
+        bulkPending,
+        entries: items.tools.map((tool): Entry => {
+          const toggle = makeToggle('tools', tool.name, tool.title ?? tool.name)
+          return {
             id: tool.name,
             name: tool.title ?? tool.name,
             exact: !tool.title,
             description: tool.description,
-            panel: () => <ToolPanel serverId={id} tool={tool} />,
-          }),
-        ),
+            enabled: toggle.enabled,
+            toggleLabel: toggle.label,
+            onToggle: toggle.onToggle,
+            panel: () => <ToolPanel serverId={id} tool={tool} toggle={toggle} />,
+          }
+        }),
       },
     ]
   }
   if (tab === 'prompts') {
+    const names = items.prompts.map((prompt) => prompt.name)
     return [
       {
-        entries: items.prompts.map(
-          (prompt): Entry => ({
+        onToggleAll: names.length ? (enabled) => onToggle('prompts', names, enabled) : undefined,
+        bulkPending,
+        entries: items.prompts.map((prompt): Entry => {
+          const toggle = makeToggle('prompts', prompt.name, prompt.title ?? prompt.name)
+          return {
             id: prompt.name,
             name: prompt.title ?? prompt.name,
             exact: !prompt.title,
             description: prompt.description,
-            panel: () => <PromptPanel serverId={id} prompt={prompt} />,
-          }),
-        ),
+            enabled: toggle.enabled,
+            toggleLabel: toggle.label,
+            onToggle: toggle.onToggle,
+            panel: () => <PromptPanel serverId={id} prompt={prompt} toggle={toggle} />,
+          }
+        }),
       },
     ]
   }
-  const resources = items.resources.map(
-    (resource): Entry => ({
+  const resourceIds = items.resources.map((resource) => resource.uri)
+  const templateIds = items.templates.map((template) => template.uriTemplate)
+  const resources = items.resources.map((resource): Entry => {
+    const toggle = makeToggle('resources', resource.uri, resource.title ?? resource.name)
+    return {
       id: resource.uri,
       name: resource.title ?? resource.name,
       exact: false,
       description: resource.description ?? resource.uri,
-      panel: () => <ResourcePanel serverId={id} resource={resource} />,
-    }),
-  )
-  const templates = items.templates.map(
-    (item): Entry => ({
+      enabled: toggle.enabled,
+      toggleLabel: toggle.label,
+      onToggle: toggle.onToggle,
+      panel: () => <ResourcePanel serverId={id} resource={resource} toggle={toggle} />,
+    }
+  })
+  const templates = items.templates.map((item): Entry => {
+    const toggle = makeToggle('templates', item.uriTemplate, item.title ?? item.name)
+    return {
       id: item.uriTemplate,
       name: item.title ?? item.name,
       exact: false,
       description: item.description ?? item.uriTemplate,
-      panel: () => <TemplatePanel serverId={id} item={item} />,
-    }),
-  )
+      enabled: toggle.enabled,
+      toggleLabel: toggle.label,
+      onToggle: toggle.onToggle,
+      panel: () => <TemplatePanel serverId={id} item={item} toggle={toggle} />,
+    }
+  })
   return templates.length
     ? [
-        { label: m.common_resources_label(), entries: resources },
-        { label: m.resource_templates(), entries: templates },
+        {
+          label: m.common_resources_label(),
+          entries: resources,
+          onToggleAll: resourceIds.length
+            ? (enabled) => onToggle('resources', resourceIds, enabled)
+            : undefined,
+          bulkPending,
+        },
+        {
+          label: m.resource_templates(),
+          entries: templates,
+          onToggleAll: (enabled) => onToggle('templates', templateIds, enabled),
+          bulkPending,
+        },
       ]
-    : [{ entries: resources }]
+    : [
+        {
+          entries: resources,
+          onToggleAll: resourceIds.length
+            ? (enabled) => onToggle('resources', resourceIds, enabled)
+            : undefined,
+          bulkPending,
+        },
+      ]
 }
 
 const nothing = {
@@ -205,13 +264,37 @@ function ServerView({ server }: { server: UpstreamView }) {
       ? 'signin'
       : null
   const items = useQuery({ ...itemsQuery(server.id), enabled: !blocked })
+  const toggleItems = useToggleItems(server.id)
   const [saves, setSaves] = useState(0)
   const reply = items.data
+  const format = new Intl.NumberFormat(getLocale())
+  function countLabel(enabled: number, total: number) {
+    return enabled < total
+      ? `${format.format(enabled)}/${format.format(total)}`
+      : format.format(total)
+  }
   const counts = reply?.ok
     ? {
-        tools: reply.value.tools.length,
-        resources: reply.value.resources.length + reply.value.templates.length,
-        prompts: reply.value.prompts.length,
+        tools: countLabel(
+          reply.value.tools.filter((t) => !isItemDisabled(server.disabledItems, 'tools', t.name))
+            .length,
+          reply.value.tools.length,
+        ),
+        resources: countLabel(
+          reply.value.resources.filter(
+            (r) => !isItemDisabled(server.disabledItems, 'resources', r.uri),
+          ).length +
+            reply.value.templates.filter(
+              (t) => !isItemDisabled(server.disabledItems, 'templates', t.uriTemplate),
+            ).length,
+          reply.value.resources.length + reply.value.templates.length,
+        ),
+        prompts: countLabel(
+          reply.value.prompts.filter(
+            (p) => !isItemDisabled(server.disabledItems, 'prompts', p.name),
+          ).length,
+          reply.value.prompts.length,
+        ),
       }
     : null
 
@@ -268,7 +351,14 @@ function ServerView({ server }: { server: UpstreamView }) {
       )
     }
     if (reply?.ok) {
-      const groups = entriesOf(tab, server.id, reply.value)
+      const groups = entriesOf(
+        tab,
+        server.id,
+        reply.value,
+        server.disabledItems,
+        (kind, names, enabled) => toggleItems.mutate({ kind, items: names, enabled }),
+        toggleItems.isPending,
+      )
       return groups.some((group) => group.entries.length) ? (
         <ItemBrowser key={tab} groups={groups} selected={item} />
       ) : (

@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} инструмент",
         "plural=few": "{count: number} инструмента",
@@ -41,8 +46,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} промпт",
         "plural=few": "{count: number} промпта",
@@ -53,8 +63,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} ресурс",
         "plural=few": "{count: number} ресурса",
@@ -208,8 +223,13 @@
   "servers_needs_token": "Нужен токен",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} в сети",
         "plural=*": "{count: number} в сети"
@@ -218,8 +238,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} выкл.",
         "plural=*": "{count: number} выкл."
@@ -228,8 +253,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} требует внимания",
         "plural=*": "{count: number} требуют внимания"
@@ -238,8 +268,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} не проверен",
         "plural=*": "{count: number} не проверено"
@@ -461,5 +496,18 @@
   "call_log_usage": "Занято: записей — {count}, {size}",
   "call_log_shorter_help": "Записи сверх новых лимитов будут удалены сейчас.",
   "server_form_scope": "Разрешения (scope)",
-  "server_form_scope_help": "Оставьте пустым, чтобы запросить то, что предлагает сервер. Несколько значений разделяйте пробелами. После изменения нужно войти снова."
+  "server_form_scope_help": "Оставьте пустым, чтобы запросить то, что предлагает сервер. Несколько значений разделяйте пробелами. После изменения нужно войти снова.",
+  "items_enabled_count": "Вкл. {enabled} из {total}",
+  "items_enable_all": "Включить всё",
+  "items_disable_all": "Выключить всё",
+  "items_off_help": "Выключено для ИИ-приложений. Здесь всё равно можно запустить.",
+  "items_toggle_label": "Разрешить {name}",
+  "items_saved_on": "Включено для ИИ-приложений",
+  "items_saved_off": "Выключено для ИИ-приложений",
+  "app_items_manage": "Инструменты и доступ",
+  "app_items_title": "Доступ для {app}",
+  "app_items_help": "Можно отключить элементы только для этого приложения. Отключённое на сервере останется выключенным.",
+  "app_items_server_off": "Выключено на сервере",
+  "app_items_off_count": "Выкл.: {count}",
+  "app_items_load_failed": "Не удалось загрузить содержимое сервера."
 }

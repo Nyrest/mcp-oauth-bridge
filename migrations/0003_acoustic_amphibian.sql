@@ -1,0 +1,1 @@
+ALTER TABLE `upstream` ADD `disabled_items` text DEFAULT '{}' NOT NULL;

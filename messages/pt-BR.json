@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} ferramenta",
         "plural=other": "{count: number} ferramentas",
@@ -40,8 +45,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} prompt",
         "plural=other": "{count: number} prompts",
@@ -51,8 +61,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} recurso",
         "plural=other": "{count: number} recursos",
@@ -205,8 +220,13 @@
   "servers_needs_token": "Requer token",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} ativo",
         "plural=*": "{count: number} ativos"
@@ -215,8 +235,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} desativado",
         "plural=*": "{count: number} desativados"
@@ -225,8 +250,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} requer atenção",
         "plural=*": "{count: number} requerem atenção"
@@ -235,8 +265,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} não testado",
         "plural=*": "{count: number} não testados"
@@ -456,5 +491,18 @@
   "call_log_usage": "Em uso: {count} registros, {size}",
   "call_log_shorter_help": "Os registros além dos novos limites serão excluídos agora.",
   "server_form_scope": "Permissões (scope)",
-  "server_form_scope_help": "Deixe vazio para pedir o que o servidor sugere. Separe várias com espaços. Se mudar, será preciso entrar de novo."
+  "server_form_scope_help": "Deixe vazio para pedir o que o servidor sugere. Separe várias com espaços. Se mudar, será preciso entrar de novo.",
+  "items_enabled_count": "{enabled} de {total} ativados",
+  "items_enable_all": "Ativar tudo",
+  "items_disable_all": "Desativar tudo",
+  "items_off_help": "Desativado para apps de IA. Você ainda pode executar aqui.",
+  "items_toggle_label": "Permitir {name}",
+  "items_saved_on": "Ativado para apps de IA",
+  "items_saved_off": "Desativado para apps de IA",
+  "app_items_manage": "Ferramentas e acesso",
+  "app_items_title": "Acesso para {app}",
+  "app_items_help": "Desative itens apenas para este app. O que estiver desativado no servidor continua desativado.",
+  "app_items_server_off": "Desativado no servidor",
+  "app_items_off_count": "{count} desativados",
+  "app_items_load_failed": "Não foi possível carregar o que este servidor oferece."
 }

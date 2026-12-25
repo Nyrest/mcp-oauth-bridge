@@ -41,6 +41,7 @@ import {
   detectUpstream,
   listUpstreams,
   setUpstreamEnabled,
+  setUpstreamItemsEnabled,
   startUpstreamSignIn,
   testUpstream,
   updateUpstream,
@@ -954,4 +955,109 @@ it('relays list changes and subscribed resource updates on the event stream', as
 
   expect((await rpc('resources/unsubscribe', { uri: 'aa+' + resource })).result).toEqual({})
   expect(await loadSubscriptions('conn')).toEqual([])
+})
+
+it('hides and blocks upstream-disabled and app-disabled items across MCP methods', async () => {
+  await seed()
+  const fake = fakeUpstreams(undefined, true)
+  const db = getDb()
+
+  // Toggle upstream-level items atomically (including concurrent flips on the same kind).
+  await Promise.all([
+    setUpstreamItemsEnabled({ data: { id: 'aa', kind: 'tools', items: ['last'], enabled: false } }),
+    setUpstreamItemsEnabled({ data: { id: 'aa', kind: 'tools', items: ['slow'], enabled: false } }),
+  ])
+  await setUpstreamItemsEnabled({
+    data: { id: 'aa', kind: 'prompts', items: ['start'], enabled: false },
+  })
+  await setUpstreamItemsEnabled({
+    data: { id: 'aa', kind: 'resources', items: [resource], enabled: false },
+  })
+  await setUpstreamItemsEnabled({
+    data: { id: 'aa', kind: 'templates', items: [template], enabled: false },
+  })
+
+  const [aa] = await db.select().from(upstream).where(eq(upstream.id, 'aa'))
+  expect(aa.disabledItems).toEqual({
+    tools: ['last', 'slow'],
+    prompts: ['start'],
+    resources: [resource],
+    templates: [template],
+  })
+
+  // App disables bb__last too. Even though aa's tools aren't in appDisabled, upstream-off stays off.
+  vi.mocked(verifyMcpRequest).mockImplementation(async (_, target) => ({
+    clientId: 'app',
+    connectionId: 'conn',
+    appDisabledItems: { bb: { tools: ['last'] } },
+    target:
+      target.kind === 'single'
+        ? target
+        : { kind: 'unified', upstreamIds: ['aa', 'bb'] },
+  }))
+
+  expect((await rpc('tools/list')).result).toEqual({
+    tools: [
+      expect.objectContaining({ name: 'aa__search__all' }),
+      expect.objectContaining({ name: 'bb__search__all' }),
+    ],
+  })
+  // Disabled tools cannot be called prefixed, unprefixed, or on direct /mcp/{slug}.
+  expect((await rpc('tools/call', { name: 'aa__last' })).error).toBeDefined()
+  expect((await rpc('tools/call', { name: 'aa__slow' })).error).toBeDefined()
+  expect((await rpc('tools/call', { name: 'slow' })).error).toBeDefined()
+  expect((await rpc('tools/call', { name: 'bb__last' })).error).toBeDefined()
+  expect((await rpc('tools/call', { name: 'last' }, 'aa')).error).toBeDefined()
+  // Enabled tool still works.
+  expect(
+    (await rpc('tools/call', { name: 'bb__search__all', arguments: { q: 'ok' } })).result,
+  ).toMatchObject({ content: [{ text: 'bb:search__all:ok' }] })
+
+  // Prompts, resources, templates and completions respect disabled lists.
+  expect((await rpc('prompts/list')).result).toEqual({
+    prompts: [expect.objectContaining({ name: 'bb__start' })],
+  })
+  expect((await rpc('prompts/get', { name: 'aa__start' })).error).toBeDefined()
+  expect((await rpc('resources/list')).result).toEqual({ resources: [] })
+  expect((await rpc('resources/templates/list')).result).toEqual({ resourceTemplates: [] })
+  expect((await rpc('resources/read', { uri: 'aa+' + resource })).error).toBeDefined()
+  expect((await rpc('resources/read', { uri: 'aa+git+ssh://repo/secret.txt' })).error).toBeDefined()
+  expect((await rpc('resources/subscribe', { uri: 'aa+' + resource })).error).toBeDefined()
+  const argument = { name: 'query', value: '' }
+  expect(
+    (await rpc('completion/complete', { argument, ref: { type: 'ref/prompt', name: 'aa__start' } }))
+      .error,
+  ).toBeDefined()
+  expect(
+    (
+      await rpc('completion/complete', {
+        argument,
+        ref: { type: 'ref/resource', uri: 'aa+' + template },
+      })
+    ).error,
+  ).toBeDefined()
+
+  // Re-enable template and concrete resource? No — test that concrete enabled resource stays readable
+  // even while the broader template is disabled.
+  await setUpstreamItemsEnabled({
+    data: { id: 'aa', kind: 'resources', items: [resource], enabled: true },
+  })
+  expect((await rpc('resources/read', { uri: 'aa+' + resource })).result).toMatchObject({
+    contents: [{ uri: 'aa+' + resource }],
+  })
+  expect((await rpc('resources/read', { uri: 'aa+git+ssh://repo/other.txt' })).error).toBeDefined()
+
+  // Re-enabling tools on upstream makes them visible again.
+  await setUpstreamItemsEnabled({
+    data: { id: 'aa', kind: 'tools', items: ['last', 'slow'], enabled: true },
+  })
+  expect((await rpc('tools/list')).result).toEqual({
+    tools: [
+      expect.objectContaining({ name: 'aa__search__all' }),
+      expect.objectContaining({ name: 'aa__last' }),
+      expect.objectContaining({ name: 'aa__slow' }),
+      expect.objectContaining({ name: 'bb__search__all' }),
+    ],
+  })
+  expect(fake.requests.length).toBeGreaterThan(0)
 })

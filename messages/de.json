@@ -29,8 +29,13 @@
   "common_language_ru": "Русский",
   "common_tools": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} Tool",
         "plural=other": "{count: number} Tools"
@@ -39,8 +44,13 @@
   ],
   "common_prompts": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} Prompt",
         "plural=other": "{count: number} Prompts"
@@ -49,8 +59,13 @@
   ],
   "common_resources": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} Ressource",
         "plural=other": "{count: number} Ressourcen"
@@ -202,8 +217,13 @@
   "servers_needs_token": "Token fehlt",
   "servers_live_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} aktiv",
         "plural=*": "{count: number} aktiv"
@@ -212,8 +232,13 @@
   ],
   "servers_off_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} aus",
         "plural=*": "{count: number} aus"
@@ -222,8 +247,13 @@
   ],
   "servers_attention_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} erfordert Prüfung",
         "plural=*": "{count: number} erfordern Prüfung"
@@ -232,8 +262,13 @@
   ],
   "servers_unchecked_count": [
     {
-      "declarations": ["input count", "local plural = count: plural"],
-      "selectors": ["plural"],
+      "declarations": [
+        "input count",
+        "local plural = count: plural"
+      ],
+      "selectors": [
+        "plural"
+      ],
       "match": {
         "plural=one": "{count: number} ungeprüft",
         "plural=*": "{count: number} ungeprüft"
@@ -451,5 +486,18 @@
   "call_log_usage": "Belegt: {count} Einträge, {size}",
   "call_log_shorter_help": "Einträge über den neuen Limits werden jetzt gelöscht.",
   "server_form_scope": "Berechtigungen (Scope)",
-  "server_form_scope_help": "Leer lassen, um die vom Server vorgeschlagenen zu verwenden. Mehrere mit Leerzeichen trennen. Nach einer Änderung musst du dich neu anmelden."
+  "server_form_scope_help": "Leer lassen, um die vom Server vorgeschlagenen zu verwenden. Mehrere mit Leerzeichen trennen. Nach einer Änderung musst du dich neu anmelden.",
+  "items_enabled_count": "{enabled} von {total} an",
+  "items_enable_all": "Alle aktivieren",
+  "items_disable_all": "Alle deaktivieren",
+  "items_off_help": "Für KI-Apps ausgeschaltet. Hier kannst du es trotzdem ausführen.",
+  "items_toggle_label": "{name} erlauben",
+  "items_saved_on": "Für KI-Apps aktiviert",
+  "items_saved_off": "Für KI-Apps deaktiviert",
+  "app_items_manage": "Tools & Zugriff",
+  "app_items_title": "Zugriff für {app}",
+  "app_items_help": "Schalte Einträge nur für diese App aus. Was auf dem Server selbst aus ist, bleibt aus.",
+  "app_items_server_off": "Auf dem Server aus",
+  "app_items_off_count": "{count} aus",
+  "app_items_load_failed": "Inhalte dieses Servers konnten nicht geladen werden."
 }
